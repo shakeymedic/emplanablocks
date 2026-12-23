@@ -9,7 +9,7 @@ import { mediaFor } from './learnmedia.js';
 import { bodyMapSVG } from './bodymap.js';
 import { icon } from './icons.js';
 
-export const VERSION = '2.1.2';
+export const VERSION = '2.1.3';
 
 const main = document.getElementById('main');
 document.getElementById('version').textContent = VERSION;
