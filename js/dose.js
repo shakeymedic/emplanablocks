@@ -56,6 +56,25 @@ export function idealBodyWeight(sex, heightCm) {
     return round1((sex === 'F' ? 45.5 : 50) + 0.91 * (heightCm - 152.4));
 }
 
+// The weight that maximum doses are worked out from, used by both calculators: the lower of actual and
+// ideal body weight, or actual weight when no height is given. When a height is given but cannot be
+// used, `kg` is null and `problem` says why: it never falls back to actual weight.
+export function dosingWeight(weight, height, sex) {
+    const w = parseAmount(weight).value;
+    const h = parseAmount(height);
+    const actual = w > 0 ? w : null;
+    const ideal = h.blank || h.invalid ? null : idealBodyWeight(sex, h.value);
+    const problem = h.invalid ? 'number' : !h.blank && !ideal ? 'range' : '';
+    const kg = !actual || problem ? null : ideal ? Math.min(actual, ideal) : actual;
+    return { actual, ideal, kg, problem };
+}
+
+// Shown in place of the maximum doses when the height cannot be used.
+export const HEIGHT_PROBLEMS = {
+    number: 'No maximum doses shown: the height is not a valid number. Correct it or clear it.',
+    range: 'No maximum doses shown: the ideal body weight formula used here does not cover this height (152.4 to 250 cm only). In obesity, work from lean body weight and get senior or pharmacy advice. If the patient is not obese, clear the height to use actual weight.'
+};
+
 // Adds up a list of { drug, ml } entries and compares with the maximum for this weight.
 // If the weight or any volume is not a valid number, `invalid` is true and no total is given.
 export function doseCheck(weight, entries) {

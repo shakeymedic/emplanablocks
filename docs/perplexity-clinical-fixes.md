@@ -183,3 +183,42 @@ Findings come from `docs/perplexity-review-astra.md`. Only those marked CONFIRME
 ## Before release
 
 The README asks for the version to be raised in `js/app.js` and `sw.js` at each release. I left it at 2.1.4 because this is a draft.
+
+## Owner decisions applied (26 Dec)
+
+These replace decisions 1 to 4 under "Please decide first". No dose, threshold or Trust wording changed.
+
+### Dosing weight (C02): both calculators use the lower of actual and ideal body weight
+
+- **Fields:** the Dose step now has optional Height (cm) and Sex (for ideal body weight) boxes. They are held in memory only, like the weight. The weight box is now labelled "Actual weight", as on the Safety tab.
+- **Which weight is used:** both calculators share one function, `dosingWeight` in `js/dose.js`.
+
+| Height | Dosing weight |
+|---|---|
+| Valid, 152.4 to 250 cm | The lower of actual and ideal body weight |
+| Left blank | Actual weight |
+| Not a number, or outside that range | None: no maximum is shown, with the same wording as the Safety tab |
+
+- **Where it applies:** the maximum dose, the percentage total, mg/kg, and the check on the Trust table button. The button is also hidden when no maximum can be worked out. The Trust table band still comes from the weight entered.
+- **On screen:** for example "Dosing weight 52.4 kg (the lower of actual 80 kg and ideal 52.4 kg)". The warning that the maximum will be too high in obesity now appears only when no height was entered.
+- **In the note:** a "Dosing weight" line follows the weight, with the height and sex used.
+- **Safety tab:** a height of 0 used to be ignored, so maximum doses were shown for actual weight. It now counts as outside the range.
+- **Sex starts as Male,** as on the Safety tab. If it is not changed for a woman, ideal body weight is 4.5 kg too high. The note shows the sex used so this can be spotted.
+- **Unchanged:** lipid emulsion doses use actual weight. The advice to use lean body weight in obesity stays; ideal body weight is not the same measure.
+
+### Consent conflict (C06): now flagged in the note
+
+- **New line, near the top of the note:** "CONFLICT: both consent and refusal are recorded. Check before proceeding."
+- **When it appears:** "Valid consent" is ticked and "Patient refusal (absolute)" is marked present. It reuses the rule behind the red stop warning on screen (`contraindicationShown` in `js/note.js`), narrowed to refusal.
+- **Limit:** the UHB checklist has no refusal item to mark, so this line cannot appear in a UHB note. Refusal typed as free text is not detected.
+
+### Decisions that need no change
+
+- **C07, unable to co-operate:** stays RELATIVE (owner's decision).
+- **C11, contact number:** stays a blank line on the leaflet (owner's decision).
+
+### Tests for these changes
+
+- **Unit tests:** 51 of 51 passed, including seven new ones in `tests/dose.test.mjs` and `tests/clinical.test.mjs`.
+- **Browser tests:** 186 of 186 passed, twice in a row, including three new scenarios.
+- **Two older browser checks were unreliable (B05 and B07).** They failed before these changes too. The tests did not wait for the page to change, or clicked in a background tab. Only the tests were changed; what they check is the same.

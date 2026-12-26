@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { maxDose, doseCheck, trustBand, idealBodyWeight, lipidDoses } from '../js/dose.js';
+import { maxDose, doseCheck, trustBand, idealBodyWeight, dosingWeight, HEIGHT_PROBLEMS, lipidDoses } from '../js/dose.js';
 import { LOCSSIPS } from '../js/checklists.js';
 
 test('bupivacaine maximum is 2 mg/kg with a 150 mg cap', () => {
@@ -100,4 +100,21 @@ test('B02: a displayed maximum volume or dose never exceeds the calculated maxim
 test('B02: the lipid emulsion ceiling is rounded down', () => {
     assert.equal(lipidDoses(53.3).maxCumulativeMl, 639);
     assert.equal(lipidDoses(70).maxCumulativeMl, 840);
+});
+
+test('dosing weight is the lower of actual and ideal, or actual when no height is given', () => {
+    assert.deepEqual(dosingWeight('80', '160', 'F'), { actual: 80, ideal: 52.4, kg: 52.4, problem: '' });
+    assert.equal(dosingWeight('80', '160', 'M').kg, 56.9);
+    assert.equal(dosingWeight('45', '160', 'F').kg, 45);
+    for (const none of [undefined, '', '  ']) assert.deepEqual(dosingWeight('80,5', none, 'F'), { actual: 80.5, ideal: null, kg: 80.5, problem: '' });
+    assert.equal(dosingWeight('80', '152.4', 'F').kg, 45.5);
+    assert.equal(dosingWeight('300', '250', 'M').kg, 138.8);
+});
+
+test('dosing weight never falls back to actual weight when the height cannot be used', () => {
+    for (const bad of ['16o', '1.6.0', '-160', '5ft']) assert.deepEqual(dosingWeight('80', bad, 'M'), { actual: 80, ideal: null, kg: null, problem: 'number' }, bad);
+    for (const out of ['0', '1.6', '152.3', '250.1']) assert.deepEqual(dosingWeight('80', out, 'M'), { actual: 80, ideal: null, kg: null, problem: 'range' }, out);
+    assert.equal(maxDose('bupi025', dosingWeight('80', '150', 'F').kg), null);
+    for (const p of ['number', 'range']) assert.match(HEIGHT_PROBLEMS[p], /^No maximum doses shown/);
+    for (const noWeight of ['', '0', '8o']) assert.equal(dosingWeight(noWeight, '160', 'F').kg, null, noWeight);
 });

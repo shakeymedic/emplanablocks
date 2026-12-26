@@ -1,7 +1,7 @@
 // app.js - Regional Anaesthesia Guide. Static app, no build step, no patient data stored or sent.
 import { BLOCKS, REGIONS, blockById } from './blocks.js';
 import { TRUSTS, locssipFor, genericChecklist, trustById, isPastReview } from './checklists.js';
-import { DRUGS, BLOCK_DRUGS, SKIN_DRUGS, maxDose, doseCheck, trustBand, idealBodyWeight, lipidDoses, parseAmount } from './dose.js';
+import { DRUGS, BLOCK_DRUGS, SKIN_DRUGS, maxDose, doseCheck, trustBand, dosingWeight, HEIGHT_PROBLEMS, lipidDoses, parseAmount } from './dose.js';
 import { renderNote, noteIdentifiers, contraindicationShown, addMinutes, localIso, fmtDate, clearSideChecks, markUnansweredAbsent, painScoreValid, changeWhen, obsNeedConfirming, timedObsTicked, PROCEDURE_OPTIONS, COLD_OPTIONS, COMPLICATIONS, afterInstructions } from './note.js';
 import { sonoSVG, sonoNote } from './sonoanatomy.js';
 import { mediaFor } from './learnmedia.js';
@@ -563,6 +563,8 @@ function doseStep(block, proto, s) {
     const d = s.dose;
     const wrap = el('div', {});
     const weight = numberInput('f-weight', d.weight);
+    const height = numberInput('f-height', d.height);
+    const sex = el('select', { id: 'f-sex' }, el('option', { value: 'M', text: 'Male' }), el('option', { value: 'F', text: 'Female', selected: d.sex === 'F' }));
     const est = el('input', { type: 'checkbox', id: 'f-weightEst', checked: !!d.weightEstimated });
     const drug = drugSelect('f-drug', BLOCK_DRUGS, d.drug);
     const ml = numberInput('f-ml', d.ml);
@@ -571,6 +573,8 @@ function doseStep(block, proto, s) {
     const result = el('div', { id: 'doseResult', 'aria-live': 'polite' });
 
     weight.addEventListener('input', () => { d.weight = weight.value; refreshDose(block, proto, s); });
+    height.addEventListener('input', () => { d.height = height.value; refreshDose(block, proto, s); });
+    sex.addEventListener('change', () => { d.sex = sex.value; refreshDose(block, proto, s); });
     est.addEventListener('change', () => { d.weightEstimated = est.checked; });
     drug.addEventListener('change', () => { d.drug = drug.value; refreshDose(block, proto, s); });
     ml.addEventListener('input', () => { d.ml = ml.value; refreshDose(block, proto, s); });
@@ -580,8 +584,11 @@ function doseStep(block, proto, s) {
     wrap.append(
         el('div', { class: 'field-wrap' }, appNote(DOSE_SCOPE)),
         el('div', { class: 'row wrap' },
-            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-weight', text: 'Weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' })), fieldError('f-weight')),
+            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-weight', text: 'Actual weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' })), fieldError('f-weight')),
             el('label', { class: 'flag inline' }, est, el('span', { text: 'Estimated weight' }))),
+        el('div', { class: 'row wrap field-wrap' },
+            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-height', text: 'Height (optional)' }), el('div', { class: 'input-unit number' }, height, el('span', { class: 'unit', text: 'cm' })), fieldError('f-height')),
+            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-sex', text: 'Sex (for ideal body weight)' }), sex)),
         el('div', { id: 'trustDose' }),
         el('div', { class: 'row wrap' },
             el('div', { class: 'grow field' }, el('label', { class: 'label', for: 'f-drug', text: 'Block local anaesthetic' }), drug),
@@ -600,11 +607,14 @@ function doseStep(block, proto, s) {
 
 function refreshDose(block, proto, s) {
     const d = s.dose;
-    const w = parseAmount(d.weight).value;
+    const w = parseAmount(d.weight).value; // as entered: finds the Trust table band
+    const dw = dosingWeight(d.weight, d.height, d.sex); // for every maximum
+    const reduced = dw.kg !== null && dw.kg < dw.actual;
+    const forWeight = `${reduced ? 'a dosing weight of ' : ''}${dw.kg} kg`;
     const trustBox = document.getElementById('trustDose');
     const result = document.getElementById('doseResult');
     if (!trustBox || !result) return;
-    [['f-weight', d.weight], ['f-ml', d.ml], ['f-skinMl', d.skinMl]].forEach(([id, v]) => setFieldError(id, parseAmount(v).invalid ? NUMBER_ERROR : ''));
+    [['f-weight', d.weight], ['f-height', d.height], ['f-ml', d.ml], ['f-skinMl', d.skinMl]].forEach(([id, v]) => setFieldError(id, parseAmount(v).invalid ? NUMBER_ERROR : ''));
     trustBox.replaceChildren();
     if (proto.doseTable) {
         const tbl = proto.doseTable;
@@ -623,10 +633,11 @@ function refreshDose(block, proto, s) {
                 drug.value = tbl.drugKey; d.drug = tbl.drugKey;
                 s.touched = true; refreshDose(block, proto, s); update(block);
             });
-            const over = doseCheck(w, [{ drug: tbl.drugKey, ml: band.band.volume }]).over;
-            const cap = maxDose(tbl.drugKey, w);
-            parts.push(el('div', { class: 'row wrap' }, el('span', { text: `Trust table for ${w} kg: ${band.band.text}` }), over ? null : use));
-            if (over) parts.push(callout('amber', 'triangle-alert', `App check: ${band.band.volume} ml is over the ${DRUGS[tbl.drugKey].maxMgKg} mg/kg maximum for ${w} kg (${cap.mg} mg = ${cap.ml} ml). Do not give the full table volume.`));
+            const over = !dw.problem && doseCheck(dw.kg, [{ drug: tbl.drugKey, ml: band.band.volume }]).over;
+            const cap = maxDose(tbl.drugKey, dw.kg);
+            parts.push(el('div', { class: 'row wrap' }, el('span', { text: `Trust table for ${w} kg: ${band.band.text}` }), over || dw.problem ? null : use));
+            if (dw.problem) parts.push(el('p', { class: 'hint', text: 'App check: this volume has not been checked against a maximum dose. See the app dose check below.' }));
+            if (over) parts.push(callout('amber', 'triangle-alert', `App check: ${band.band.volume} ml is over the ${DRUGS[tbl.drugKey].maxMgKg} mg/kg maximum for ${forWeight} (${cap.mg} mg = ${cap.ml} ml). Do not give the full table volume.`));
         }
         parts.push(el('p', { class: 'hint', text: `Equipment list includes ${tbl.skinDrug.volume} ml ${tbl.skinDrug.label}. Enter only the volume injected.` }));
         trustBox.append(el('div', { class: 'trust-dose' }, ...parts));
@@ -634,19 +645,20 @@ function refreshDose(block, proto, s) {
 
     result.replaceChildren();
     if (!(w > 0)) { result.append(el('p', { class: 'hint', text: 'Enter the weight to see the maximum doses.' })); return; }
-    const mx = maxDose(d.drug, w);
+    const mx = maxDose(d.drug, dw.kg);
     const entries = [{ drug: d.drug, ml: d.ml }, { drug: d.skinDrug, ml: d.skinMl }];
-    const chk = doseCheck(d.weight, entries);
-    const rows = chk.lines.map((l) => el('li', { text: `${l.label}: ${l.ml} ml = ${l.mg} mg (${l.mgPerKg} mg/kg), ${l.percent}% of its maximum ${l.maxMg} mg` }));
+    const chk = doseCheck(dw.kg ?? '', entries);
+    const rows = chk.lines.map((l) => el('li', { text: `${l.label}: ${l.ml} ml = ${l.mg} mg${mx ? ` (${l.mgPerKg} mg/kg${reduced ? ' of dosing weight' : ''}), ${l.percent}% of its maximum ${l.maxMg} mg` : ''}` }));
     result.append(el('div', { class: 'computed-value', 'data-tone': chk.tone },
         el('p', { class: 'calc-title' }, icon('scale', 16), 'App dose check (not part of the LocSSIP)'),
-        el('p', { text: `Maximum ${DRUGS[d.drug].label} for ${w} kg: ${mx.mg} mg = ${mx.ml} ml${mx.capped ? ' (150 mg cap applies)' : ''}, if nothing else is given.` }),
+        el('p', { text: dw.problem ? HEIGHT_PROBLEMS[dw.problem] : dw.ideal ? `Dosing weight ${dw.kg} kg (the lower of actual ${dw.actual} kg and ideal ${dw.ideal} kg).` : `Dosing weight ${dw.kg} kg (actual weight; add a height to compare with ideal body weight).` }),
+        mx ? el('p', { text: `Maximum ${DRUGS[d.drug].label} for ${forWeight}: ${mx.mg} mg = ${mx.ml} ml${mx.capped ? ' (150 mg cap applies)' : ''}, if nothing else is given.` }) : null,
         rows.length ? el('ul', { class: 'bullets' }, rows) : null,
         chk.invalid ? el('p', {}, el('strong', { text: 'No total shown: ' }), 'one of the volumes is not a valid number. Correct it first.') : null,
         chk.totalPercent !== null && rows.length ? el('p', {}, el('strong', { text: `This block and skin: ${chk.totalPercent}% of the calculated maximum.` }),
             chk.tone === 'red' ? ' This is over the maximum. Stop and recheck before giving any more.' : chk.atLimit ? ' This is at the maximum.' : chk.tone === 'amber' ? ' Close to the maximum.' : '') : null,
         rows.length ? el('p', { text: 'Not included: any other local anaesthetic given in the last 4 hours (other blocks, wounds, chest drain). It counts towards the same maximum.' }) : null,
-        el('p', { class: 'muted small', text: 'Based on the weight entered, so the maximum shown will be too high in obesity if that is actual body weight. Plain solutions: bupivacaine and levobupivacaine 2 mg/kg (150 mg cap), lidocaine 3 mg/kg (200 mg cap). Follow your Trust’s guidance where it differs.' })));
+        el('p', { class: 'muted small', text: (dw.problem ? '' : dw.ideal ? 'Based on the lower of actual and ideal body weight. ' : 'Based on actual body weight because no height was entered, so the maximum shown will be too high in obesity. ') + 'Plain solutions: bupivacaine and levobupivacaine 2 mg/kg (150 mg cap), lidocaine 3 mg/kg (200 mg cap). Follow your Trust’s guidance where it differs.' })));
 }
 
 // ---------- Procedure step ----------
@@ -918,23 +930,19 @@ function renderSafety() {
     const out = el('div', { id: 'calcOut', 'aria-live': 'polite' });
     const calc = () => {
         const w = parseAmount(weight.value).value;
-        const h = parseAmount(height.value).value;
-        const badHeight = parseAmount(height.value).invalid;
         setFieldError('c-weight', parseAmount(weight.value).invalid ? NUMBER_ERROR : '');
-        setFieldError('c-height', badHeight ? NUMBER_ERROR : '');
+        setFieldError('c-height', parseAmount(height.value).invalid ? NUMBER_ERROR : '');
         out.replaceChildren();
         if (!(w > 0)) { out.append(el('p', { class: 'hint', text: 'Enter a weight.' })); return; }
-        const ibw = idealBodyWeight(sex.value, h);
-        const noIbw = h > 0 && !ibw; // never fall back to actual weight when a height was given
-        const dw = ibw ? Math.min(w, ibw) : w;
-        const rows = ['levo025', 'levo05', 'bupi025', 'bupi05', 'lido1', 'lido2'].map((k) => {
-            const m = maxDose(k, dw);
+        const dw = dosingWeight(weight.value, height.value, sex.value);
+        const rows = dw.problem ? [] : ['levo025', 'levo05', 'bupi025', 'bupi05', 'lido1', 'lido2'].map((k) => {
+            const m = maxDose(k, dw.kg);
             return el('tr', {}, el('td', { text: DRUGS[k].label }), el('td', { text: `${m.mg} mg` }), el('td', { text: `${m.ml} ml` }));
         });
         const lip = lipidDoses(w);
         out.append(
-            el('p', { text: badHeight ? 'No maximum doses shown: the height is not a valid number. Correct it or clear it.' : noIbw ? 'No maximum doses shown: the ideal body weight formula used here does not cover this height (152.4 to 250 cm only). In obesity, work from lean body weight and get senior or pharmacy advice. If the patient is not obese, clear the height to use actual weight.' : ibw ? `Ideal body weight ${ibw} kg. Dosing weight used: ${dw} kg (the lower of actual and ideal).` : `Dosing weight used: ${dw} kg (actual weight; add a height to compare with ideal body weight).` }),
-            badHeight || noIbw ? '' : el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Drug (plain)' }), el('th', { text: 'Maximum' }), el('th', { text: 'Volume' }))), el('tbody', {}, rows))),
+            el('p', { text: dw.problem ? HEIGHT_PROBLEMS[dw.problem] : dw.ideal ? `Ideal body weight ${dw.ideal} kg. Dosing weight used: ${dw.kg} kg (the lower of actual and ideal).` : `Dosing weight used: ${dw.kg} kg (actual weight; add a height to compare with ideal body weight).` }),
+            dw.problem ? '' : el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Drug (plain)' }), el('th', { text: 'Maximum' }), el('th', { text: 'Volume' }))), el('tbody', {}, rows))),
             el('p', { class: 'hint', text: 'Each maximum assumes no other local anaesthetic is given. Doses of different drugs add together.' }),
             el('div', { class: 'computed-value', 'data-tone': 'red' },
                 el('p', { class: 'calc-title' }, icon('circle-alert', 16), `Lipid emulsion 20% for ${w} kg (actual weight)`),

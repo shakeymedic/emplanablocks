@@ -204,7 +204,8 @@ await scenario('B05 Trust changed in another tab', '#/b/fib', async (page, ok, c
     const other = await ctx.newPage();
     await other.goto(base);
     await other.selectOption('#trustSelect', 'uhb');
-    await page.waitForTimeout(200);
+    await page.bringToFront(); // a tab in the background is not drawn, so clicks in it can time out
+    await page.waitForSelector('#trustNotice');
     await page.fill('#f-ml', '20');
     const note = await noteOf(page);
     ok(/generic checklist/.test(note) && /Weight: 60 kg/.test(note) && !/UHB465/.test(note), 'open form keeps its checklist and entries');
@@ -225,8 +226,10 @@ await scenario('B07 returning to a block', '#/b/femoral', async (page, ok) => {
     await page.click('[data-field="pre.side"] >> text=Right');
     await page.fill('#f-weight', '45');
     await page.click('.back');
+    await page.waitForSelector('#clearAll'); // the page changes just after the click
     ok(/Femoral Nerve Block/.test(await page.textContent('#main > .callout')), 'home page says entries are held');
     await page.click('.block-card[data-id="femoral"]');
+    await page.waitForSelector('#resumePrompt');
     ok(await page.isVisible('#resumePrompt') && await page.locator('#noteText').count() === 0, 'asked before earlier entries are shown');
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll on the question');
     await page.click('#resumeNote');
@@ -239,6 +242,7 @@ await scenario('B07 returning to a block', '#/b/femoral', async (page, ok) => {
     await page.click('.back');
     await page.click('#clearAll');
     await page.click('.block-card[data-id="femoral"]');
+    await page.waitForSelector('#f-weight, #resumePrompt');
     ok(await page.locator('#resumePrompt').count() === 0 && await page.inputValue('#f-weight') === '', 'clear all removes every entry');
 });
 
@@ -344,6 +348,64 @@ await scenario('C09 lipid instructions', '#/b/fib/safety', async (page, ok) => {
     const out = await page.textContent('#calcOut');
     ok(/no ROSC at 5 minutes: double the infusion to 2100 ml\/h/.test(out) && /until the patient is stable. Do not exceed 840 ml/.test(out), 'arrest step, end point and limit');
     ok(await noScroll(page), 'no sideways scroll');
+});
+
+// Owner decisions, 26 December.
+await scenario('Dosing weight on the Dose step', '#/b/femoral', async (page, ok) => {
+    const result = () => page.textContent('#doseResult');
+    await page.fill('#f-weight', '80');
+    await page.fill('#f-ml', '45');
+    ok(/Dosing weight 80 kg \(actual weight/.test(await result()) && /75% of the calculated/.test(await result()), 'actual weight when no height is given');
+    await page.fill('#f-height', '160');
+    await page.selectOption('#f-sex', 'F');
+    ok(/Dosing weight 52.4 kg \(the lower of actual 80 kg and ideal 52.4 kg\)/.test(await result()), 'says which weight was used');
+    ok(/for a dosing weight of 52.4 kg: 104.8 mg = 41.9 ml/.test(await result()) && /107% of the calculated/.test(await result()), 'maximum and total use it');
+    ok(!/too high in obesity/.test(await result()) && await page.getAttribute('#doseResult .computed-value', 'data-tone') === 'red', 'over the maximum, without the actual weight warning');
+    ok(/Dosing weight: 52.4 kg/.test(await noteOf(page)), 'in the note');
+    ok(await noScroll(page), 'no sideways scroll');
+    for (const [height, words] of [['16o', 'the height is not a valid number'], ['150', 'does not cover this height (152.4 to 250 cm only)'], ['0', 'does not cover this height']]) {
+        await page.fill('#f-height', height);
+        ok((await result()).includes(words) && !/Maximum Levo|% of/.test(await result()) && !/calculated maximum/.test(await noteOf(page)), `no maximum for height ${height}`);
+        ok(await page.isVisible('#f-height-error') === (height === '16o'), `field error for height ${height}`);
+    }
+    await page.fill('#f-height', '160');
+    await page.click('.tab >> text=Learn');
+    await page.click('.tab >> text=Do the block');
+    ok(await page.inputValue('#f-height') === '160' && await page.inputValue('#f-sex') === 'F' && /Dosing weight 52.4 kg/.test(await result()), 'height and sex kept across tabs');
+    await page.click('.tab >> text=Safety');
+    await page.fill('#c-weight', '80');
+    await page.selectOption('#c-sex', 'F');
+    await page.fill('#c-height', '160');
+    ok(/Dosing weight used: 52.4 kg/.test(await page.textContent('#calcOut')), 'Safety tab gives the same weight');
+    await page.fill('#c-height', '0');
+    ok(!/Levobupivacaine/.test(await page.textContent('#calcOut')), 'Safety tab gives no maximum for height 0');
+});
+
+await scenario('Dosing weight and the Trust table', '', async (page, ok) => {
+    await page.selectOption('#trustSelect', 'uhb');
+    await page.click('.block-card[data-id="fib"]');
+    const use = page.locator('#trustDose >> text=Use 40 ml');
+    await page.fill('#f-weight', '80');
+    ok(await use.count() === 1, 'shortcut offered at 80 kg actual weight');
+    await page.fill('#f-height', '155');
+    await page.selectOption('#f-sex', 'F');
+    const box = await page.textContent('#trustDose');
+    ok(/Trust table for 80 kg: 40 mls/.test(box), 'band still from the weight entered');
+    ok(await use.count() === 0 && /40 ml is over the 2 mg\/kg maximum for a dosing weight of 47.9 kg \(95.8 mg = 38.3 ml\)/.test(box), 'no shortcut when over the maximum for the dosing weight');
+    await page.fill('#f-height', '150');
+    ok(await use.count() === 0 && /has not been checked against a maximum/.test(await page.textContent('#trustDose')), 'no shortcut when no maximum can be worked out');
+    ok(await noScroll(page), 'no sideways scroll');
+});
+
+await scenario('Consent conflict', '#/b/femoral', async (page, ok) => {
+    const row = await page.$$eval('.contra-row', (rows) => rows.findIndex((r) => /Patient refusal/.test(r.textContent)));
+    await page.click('label[for="f-pre-consent"]');
+    ok(!/CONFLICT/.test(await noteOf(page)), 'consent alone is not a conflict');
+    await page.click(`[data-field="contra-${row}"] >> text=Present`);
+    ok(await page.isVisible('[data-key="contra.stop"]') && /CONFLICT: both consent and refusal are recorded/.test(await noteOf(page)), 'red stop on screen and a conflict line in the note');
+    await page.click('.copy-bar >> text=Copy note');
+    await page.waitForFunction(() => document.getElementById('copyStatus').textContent);
+    ok(/CONFLICT: both consent and refusal are recorded/.test(await page.evaluate(() => navigator.clipboard.readText())), 'conflict line is copied');
 });
 
 await browser.close();

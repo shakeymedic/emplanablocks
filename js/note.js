@@ -2,7 +2,7 @@
 // Nothing is written into the note unless the user recorded it. Unrecorded checklist items are
 // listed at the end under "Not recorded" so gaps are visible rather than hidden.
 
-import { DRUGS, doseCheck, parseAmount } from './dose.js';
+import { DRUGS, doseCheck, dosingWeight, parseAmount } from './dose.js';
 import { findIdentifiers } from './identifiers.js';
 
 export const PROCEDURE_OPTIONS = {
@@ -88,15 +88,28 @@ export const obsNeedConfirming = (state, obs) => !!state.obsTickedFor && timedOb
 
 const answered = (v) => v !== undefined && v !== null && v !== '' && v !== false;
 
+function presentItems(section, state) {
+    const marks = (state.lists && state.lists[section.id]) || {};
+    return section.list.items.filter((_, i) => marks[i] === 'present');
+}
+
 // Whether an item with `showIf` applies. Generic list items ending "(absolute)" mean do not proceed, so
 // they show a warning and never ask who agreed to continue.
 export function contraindicationShown(showIf, section, state) {
-    const marks = (state.lists && state.lists[section.id]) || {};
-    const present = section.list.items.filter((_, i) => marks[i] === 'present');
+    const present = presentItems(section, state);
     const absolute = present.filter((c) => c.endsWith('(absolute)'));
     if (showIf === 'absoluteContraindication') return absolute.length > 0;
     if (showIf === 'relativeContraindication') return present.length > absolute.length;
     return present.length > 0;
+}
+
+// Valid consent and patient refusal both recorded. Uses the same rule as the red stop warning on screen,
+// narrowed to refusal. The UHB list has no refusal item, so this cannot arise from that checklist.
+export const CONSENT_CONFLICT = 'CONFLICT: both consent and refusal are recorded. Check before proceeding.';
+export function consentConflict(protocol, state) {
+    const contra = protocol.sections.find((sec) => sec.id === 'contra');
+    return !!state.answers['pre.consent'] && !!contra && contraindicationShown('absoluteContraindication', contra, state)
+        && presentItems(contra, state).some((c) => /^patient refusal\b/i.test(c));
 }
 
 export function visibleItems(section, state) {
@@ -148,18 +161,26 @@ function doseLines(protocol, section, state, missing) {
     if (d.drug && d.ml) entries.push({ drug: d.drug, ml: d.ml });
     if (d.skinDrug && d.skinMl) entries.push({ drug: d.skinDrug, ml: d.skinMl });
     const out = [];
-    if (w > 0) out.push(`- Weight: ${w} kg${d.weightEstimated ? ' (estimated)' : ''}`);
-    const check = doseCheck(d.weight, entries);
+    const dw = dosingWeight(d.weight, d.height, d.sex);
+    const reduced = dw.kg !== null && dw.kg < dw.actual;
+    if (w > 0) {
+        out.push(`- Weight: ${w} kg${d.weightEstimated ? ' (estimated)' : ''}`);
+        if (dw.problem) out.push(`- Dosing weight: not calculated (${dw.problem === 'number' ? 'the height entered is not a valid number' : `the ideal body weight formula does not cover a height of ${parseAmount(d.height).value} cm`}). Doses were not checked against a maximum`);
+        else if (dw.ideal) out.push(`- Dosing weight: ${dw.kg} kg (the lower of actual ${dw.actual} kg and ideal ${dw.ideal} kg; ideal is for height ${parseAmount(d.height).value} cm, ${d.sex === 'F' ? 'female' : 'male'})`);
+        else out.push(`- Dosing weight: ${dw.kg} kg (actual weight; no height entered)`);
+    }
+    const check = doseCheck(dw.kg ?? '', entries);
     if (blockMl.value === 0) out.push('- Block local anaesthetic: none given (0 ml)');
     for (const l of check.lines) {
-        out.push(`- ${l.label}: ${l.ml} ml (${l.mg} mg${l.mgPerKg !== null ? `, ${l.mgPerKg} mg/kg` : ''})`);
+        out.push(`- ${l.label}: ${l.ml} ml (${l.mg} mg${l.mgPerKg !== null ? `, ${l.mgPerKg} mg/kg${reduced ? ' of dosing weight' : ''}` : ''})`);
     }
-    if (check.totalPercent !== null && check.lines.length) out.push(`- This block and skin only: ${check.totalPercent}% of the calculated maximum for this weight${check.over ? ' (OVER THE MAXIMUM)' : check.atLimit ? ' (at the maximum)' : ''}. Other local anaesthetic in the last 4 hours is not included`);
+    if (check.totalPercent !== null && check.lines.length) out.push(`- This block and skin only: ${check.totalPercent}% of the calculated maximum for ${reduced ? 'the dosing weight' : 'this weight'}${check.over ? ' (OVER THE MAXIMUM)' : check.atLimit ? ' (at the maximum)' : ''}. Other local anaesthetic in the last 4 hours is not included`);
     if (protocol.doseTable && w > 0) {
         const band = protocol.doseTable.bands.find((b) => b.test(w));
         out.push(`- Trust dose table (${protocol.reference}): ${band ? `${band.label}: ${band.text}` : 'weight not covered by the table'}`);
     }
     if (!(w > 0)) missing.push(`${section.title}: weight${weight.blank ? '' : ' ' + NOT_A_NUMBER}`);
+    if (dw.problem === 'number') missing.push(`${section.title}: height ${NOT_A_NUMBER}`);
     if (blockMl.blank) missing.push(`${section.title}: block drug and volume given`);
     if (blockMl.invalid) missing.push(`${section.title}: block volume ${NOT_A_NUMBER}`);
     if (parseAmount(d.skinMl).invalid) missing.push(`${section.title}: skin volume ${NOT_A_NUMBER}`);
@@ -243,6 +264,7 @@ export function renderNote(block, protocol, state, opts = {}) {
     const side = state.answers['pre.side'];
     if (answered(side)) lines.push(`Side: ${side.charAt(0) + side.slice(1).toLowerCase()}`);
     if (answered(state.indication)) lines.push(`Indication: ${state.indication === 'Other' && state.indicationOther ? state.indicationOther.trim() : state.indication}`);
+    if (consentConflict(protocol, state)) lines.push('', CONSENT_CONFLICT);
 
     let recorded = (answered(side) ? 1 : 0) + (answered(state.indication) ? 1 : 0);
     if (!state.when) missing.push('Details: date and time of block');

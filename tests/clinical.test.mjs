@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BLOCKS } from '../js/blocks.js';
 import { genericChecklist, locssipFor } from '../js/checklists.js';
-import { renderNote, contraindicationShown, afterInstructions } from '../js/note.js';
+import { renderNote, contraindicationShown, afterInstructions, CONSENT_CONFLICT } from '../js/note.js';
 
 const by = (id) => BLOCKS.find((b) => b.id === id);
 const contraOf = (proto) => proto.sections.find((s) => s.id === 'contra');
@@ -77,4 +77,67 @@ test('C11: pneumothorax is a consent risk for chest wall blocks only, and the le
     const leaflet = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     for (const p of ['unexplained breathlessness', 'severe pain that your painkillers do not control', 'getting worse, or that has not fully worn off after 48 hours']) assert.ok(leaflet.includes(p), p);
     assert.ok(!/without getting better|coming back quickly/.test(leaflet));
+});
+
+// Owner decisions, 26 December.
+const noteFor = (id, s, proto = genericChecklist(by(id))) => renderNote(by(id), proto, s);
+
+test('Dosing weight: the note records it and checks the dose against it', () => {
+    const s = blank();
+    Object.assign(s.dose, { weight: '80', height: '160', sex: 'F', ml: '45' }); // 112.5 mg: 75% at 80 kg (150 mg cap), 107% at 52.4 kg
+    const { text } = noteFor('fib', s);
+    assert.match(text, /- Weight: 80 kg\n- Dosing weight: 52\.4 kg \(the lower of actual 80 kg and ideal 52\.4 kg; ideal is for height 160 cm, female\)/);
+    assert.match(text, /112\.5 mg, 2\.15 mg\/kg of dosing weight/);
+    assert.match(text, /107% of the calculated maximum for the dosing weight \(OVER THE MAXIMUM\)/);
+});
+
+test('Dosing weight: actual weight is used, and said to be, when it is lower or there is no height', () => {
+    const s = blank();
+    Object.assign(s.dose, { weight: '45', height: '160', sex: 'F', ml: '30' });
+    assert.match(noteFor('fib', s).text, /- Dosing weight: 45 kg \(the lower of actual 45 kg and ideal 52\.4 kg/);
+    delete s.dose.height;
+    const { text, missing } = noteFor('fib', s);
+    assert.match(text, /- Dosing weight: 45 kg \(actual weight; no height entered\)/);
+    assert.match(text, /30 ml \(75 mg, 1\.67 mg\/kg\)[\s\S]*83% of the calculated maximum for this weight/);
+    assert.ok(!missing.some((m) => /height/.test(m)), 'height is optional');
+    s.dose.weight = '';
+    assert.ok(!/Dosing weight/.test(noteFor('fib', s).text));
+});
+
+test('Dosing weight: a height that cannot be used gives no percentage in the note', () => {
+    for (const [height, reason] of [['16o', /height entered is not a valid number/], ['150', /does not cover a height of 150 cm/]]) {
+        const s = blank();
+        Object.assign(s.dose, { weight: '80', height, sex: 'F', ml: '45' });
+        const { text, missing } = noteFor('fib', s);
+        assert.match(text, reason);
+        assert.match(text, /45 ml \(112\.5 mg\)/);
+        assert.ok(!/of the calculated maximum|mg\/kg/.test(text), height);
+        assert.equal(missing.includes('Dose: height (the entry is not a valid number)'), height === '16o');
+    }
+});
+
+test('Dosing weight: the Trust table band still comes from the weight entered', () => {
+    const s = blank();
+    Object.assign(s.dose, { drug: 'bupi025', weight: '80', height: '155', sex: 'F', ml: '40' }); // ideal 47.9 kg
+    const { text } = noteFor('fib', s, locssipFor('uhb', 'fib'));
+    assert.match(text, /Trust dose table \(UHB465_V2\): >50kg: 40 mls/);
+    assert.match(text, /OVER THE MAXIMUM/);
+});
+
+test('Consent conflict: the note says so when both consent and refusal are recorded, on every generic list', () => {
+    for (const b of BLOCKS) {
+        const proto = genericChecklist(b);
+        const refusal = contraOf(proto).list.items.indexOf('Patient refusal (absolute)');
+        assert.ok(refusal >= 0, b.id);
+        const s = blank();
+        const conflict = () => noteFor(b.id, s).text.split('\n').includes(CONSENT_CONFLICT);
+        s.lists.contra = { [refusal]: 'present' };
+        assert.equal(conflict(), false, 'refusal only');
+        s.answers['pre.consent'] = true;
+        assert.equal(conflict(), true, b.id);
+        assert.equal(contraindicationShown('absoluteContraindication', contraOf(proto), s), true, 'the on-screen stop shows too');
+        s.lists.contra = { [refusal]: 'absent', [refusal === 0 ? 1 : 0]: 'present' };
+        assert.equal(conflict(), false, 'another contraindication is not a consent conflict');
+    }
+    assert.equal(CONSENT_CONFLICT, 'CONFLICT: both consent and refusal are recorded. Check before proceeding.');
 });
