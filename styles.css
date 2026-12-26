@@ -233,6 +233,10 @@ textarea { resize: vertical; line-height: 1.45; }
 .input-unit.number input { max-width: 8.5rem; font-variant-numeric: tabular-nums; font-weight: 600; }
 .unit { color: var(--muted); font-size: 0.9rem; }
 
+#obsPrompt, #sideNotice { margin: 10px 0; }
+input[aria-invalid="true"] { border-color: var(--red-text); }
+.field-error { margin: 6px 0 0; color: var(--red-text); font-size: 0.84rem; font-weight: 600; }
+
 /* option buttons (choices) and option tiles (checks) */
 .options { display: flex; flex-wrap: wrap; gap: 8px; }
 .option {
@@ -339,7 +343,7 @@ textarea { resize: vertical; line-height: 1.45; }
 }
 .note-text[data-empty="true"] { color: var(--muted); }
 .preview-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; font-size: 0.84rem; }
-.preview-actions { display: flex; gap: 8px; margin-left: auto; }
+.preview-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .status { min-height: 1.3em; margin: 8px 0 0; color: var(--green-text); font-weight: 600; font-size: 0.88rem; }
 
 .sources h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
@@ -493,6 +497,7 @@ table.mini tr.hit td { background: var(--green-bg); color: var(--green-text); fo
 .us-wrap { position: relative; width: 100%; aspect-ratio: 3 / 2; border-radius: 12px; overflow: hidden; background: #000; border: 3px solid #0f172a; }
 .us-stage, .us-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .us-range { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; margin: 0; z-index: 2; }
+.us-wrap:has(.us-range:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
 .us-handle {
     position: absolute; top: 50%; left: calc(50% - 16px); transform: translateY(-50%); width: 32px; height: 32px; border-radius: 50%;
     background: #2563eb; color: #fff; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 1; box-shadow: 0 2px 6px rgba(0,0,0,.4);

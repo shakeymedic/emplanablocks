@@ -1,15 +1,14 @@
 // app.js - Regional Anaesthesia Guide. Static app, no build step, no patient data stored or sent.
 import { BLOCKS, REGIONS, blockById } from './blocks.js';
 import { TRUSTS, locssipFor, genericChecklist, trustById, isPastReview } from './checklists.js';
-import { DRUGS, BLOCK_DRUGS, SKIN_DRUGS, maxDose, doseCheck, trustBand, idealBodyWeight, lipidDoses } from './dose.js';
-import { renderNote, freeText, anyContraindication, addMinutes, PROCEDURE_OPTIONS, COLD_OPTIONS, COMPLICATIONS, AFTER_INSTRUCTIONS } from './note.js';
-import { findIdentifiers } from './identifiers.js';
+import { DRUGS, BLOCK_DRUGS, SKIN_DRUGS, maxDose, doseCheck, trustBand, idealBodyWeight, lipidDoses, parseAmount } from './dose.js';
+import { renderNote, noteIdentifiers, anyContraindication, addMinutes, localIso, fmtDate, clearSideChecks, markUnansweredAbsent, painScoreValid, changeWhen, obsNeedConfirming, timedObsTicked, PROCEDURE_OPTIONS, COLD_OPTIONS, COMPLICATIONS, AFTER_INSTRUCTIONS } from './note.js';
 import { sonoSVG, sonoNote } from './sonoanatomy.js';
 import { mediaFor } from './learnmedia.js';
 import { bodyMapSVG } from './bodymap.js';
 import { icon } from './icons.js';
 
-export const VERSION = '2.1.3';
+export const VERSION = '2.1.4';
 
 const main = document.getElementById('main');
 document.getElementById('version').textContent = VERSION;
@@ -23,6 +22,7 @@ const prefs = {
 // One in-memory record per block, so moving between tabs keeps what was entered.
 // It is lost when the page is closed or reloaded, which is intended.
 const sessions = {};
+let openRecord = ''; // the record being worked on; opening any other one with entries asks first
 let redrawObs = null; // re-labels observation due times when the block time changes
 
 // ---------------------------------------------------------------------------------------------
@@ -44,34 +44,38 @@ function el(tag, attrs = {}, ...children) {
     return node;
 }
 
-function nowLocal() {
-    const d = new Date();
-    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().slice(0, 16);
-}
-
-const trustId = () => (trustById(prefs.get('trust')) ? prefs.get('trust') : '');
+// The Trust is read once and then changed only from this tab's home page, so a change made in another
+// tab cannot swap the checklist under a form that is already open.
+const savedTrust = () => (trustById(prefs.get('trust')) ? prefs.get('trust') : '');
+let activeTrust = savedTrust();
+let trustChangedElsewhere = false;
+const trustId = () => activeTrust;
 const protocolFor = (block) => locssipFor(trustId(), block.id) || genericChecklist(block);
 
 function newSession(block) {
+    const now = Date.now();
     const s = {
-        when: nowLocal(), retrospective: false, indication: '', indicationOther: '',
+        when: localIso(now), whenMs: now, started: localIso(now), touched: false, retrospective: false, indication: '', indicationOther: '',
         answers: {}, lists: {}, dose: {}, procedure: {}, after: { obs: {} }
     };
     const me = prefs.get('operator');
-    if (me) s.answers['pre.operator'] = me;
+    if (me) { s.answers['pre.operator'] = me; s.prefilledOperator = me; }
     const proto = protocolFor(block);
     if (proto.doseTable) { s.dose.drug = proto.doseTable.drugKey; s.dose.skinDrug = proto.doseTable.skinDrug.key; }
     else { s.dose.drug = 'levo025'; s.dose.skinDrug = 'lido1'; }
     return s;
 }
 
+const recordKey = (block) => block.id + ':' + protocolFor(block).id;
+
 function sessionFor(block) {
-    const proto = protocolFor(block);
-    const key = block.id + ':' + proto.id;
+    const key = recordKey(block);
     if (!sessions[key]) sessions[key] = newSession(block);
     return sessions[key];
 }
+
+// Blocks with entries still held in memory, whichever checklist they were made with.
+const heldBlocks = () => BLOCKS.filter((b) => Object.entries(sessions).some(([k, s]) => k.startsWith(b.id + ':') && s.touched));
 
 function callout(tone, iconName, ...content) {
     return el('div', { class: 'callout ' + tone, role: tone === 'red' ? 'alert' : null }, icon(iconName, 18), el('div', {}, ...content));
@@ -109,10 +113,21 @@ function renderHome() {
     const trustSelect = el('select', { id: 'trustSelect', 'aria-describedby': 'trustHint' },
         el('option', { value: '', text: 'No Trust selected: generic checklist' }),
         TRUSTS.map((t) => el('option', { value: t.id, text: t.name, selected: t.id === trustId() })));
-    trustSelect.addEventListener('change', () => { prefs.set('trust', trustSelect.value); renderHome(); });
+    trustSelect.addEventListener('change', () => { activeTrust = trustSelect.value; trustChangedElsewhere = false; prefs.set('trust', activeTrust); renderHome(); });
     const t = trustById(trustId());
     const available = t ? BLOCKS.filter((b) => locssipFor(t.id, b.id)) : [];
 
+    const held = heldBlocks();
+    if (held.length) {
+        main.append(callout('amber', 'triangle-alert',
+            el('strong', { text: `Entries are still held in this tab for: ${held.map((b) => b.name).join(', ')}. ` }),
+            'Clear them before you start with another patient. ',
+            el('button', { type: 'button', class: 'btn secondary small', id: 'clearAll', onclick: () => {
+                Object.keys(sessions).forEach((k) => delete sessions[k]);
+                renderHome();
+                main.focus({ preventScroll: true });
+            } }, icon('trash-2', 16), el('span', { text: 'Clear all entries' }))));
+    }
     main.append(
         el('section', { class: 'hero' },
             el('div', {},
@@ -186,6 +201,7 @@ function renderBlock(block, tab) {
                 el('h1', { text: block.name }),
                 el('p', { class: 'lead', text: `Target: ${block.target}` }))),
         checklistStatus(proto, t),
+        el('div', { class: 'callout amber', id: 'trustNotice', role: 'status', hidden: true }),
         el('nav', { class: 'tabs', 'aria-label': 'Sections' },
             [['do', 'Do the block', 'clipboard-check'], ['learn', 'Learn', 'book-open'], ['safety', 'Safety', 'shield-alert']].map(([id, label, ic]) =>
                 el('a', { href: `#/b/${block.id}${id === 'do' ? '' : '/' + id}`, class: 'tab', 'aria-current': tab === id ? 'page' : null }, icon(ic, 18), label))));
@@ -193,6 +209,15 @@ function renderBlock(block, tab) {
     if (tab === 'learn') main.append(renderLearn(block));
     else if (tab === 'safety') main.append(renderSafety(block));
     else renderDo(block, proto, t);
+    showTrustNotice();
+}
+
+function showTrustNotice() {
+    const notice = document.getElementById('trustNotice');
+    if (!notice) return;
+    const t = trustById(trustId());
+    notice.hidden = !trustChangedElsewhere;
+    notice.textContent = notice.hidden ? '' : `The Trust was changed in another tab. This tab is still using ${t ? t.name : 'the generic checklist'}. To change it here, choose the Trust on the home page.`;
 }
 
 function checklistStatus(proto, t) {
@@ -214,6 +239,12 @@ function checklistStatus(proto, t) {
 
 // ---------- Do the block ----------
 function renderDo(block, proto, trust) {
+    const key = recordKey(block);
+    if (openRecord !== key && sessions[key]) {
+        if (sessions[key].touched) { main.append(resumePrompt(block, key)); return; }
+        delete sessions[key]; // nothing was entered, so start again with the current time
+    }
+    openRecord = key;
     const s = sessionFor(block);
     const steps = proto.sections;
     const nav = el('nav', { class: 'section-nav', 'aria-label': 'Checklist steps' },
@@ -236,13 +267,16 @@ function renderDo(block, proto, trust) {
         el('div', { class: 'preview-head' },
             el('h2', {}, icon('file-text', 18), 'Note for the record'),
             el('span', { class: 'chip', id: 'missingChip' })),
-        el('div', { class: 'callout red', id: 'idWarning', role: 'alert', hidden: true }),
+        el('div', { class: 'callout red', id: 'idWarning', role: 'alert', tabindex: '-1', hidden: true },
+            el('div', {},
+                el('span', { id: 'idWarningText' }), ' ',
+                el('button', { type: 'button', class: 'btn secondary small', id: 'copyAnyway', onclick: () => copyNote(block, true) }, 'I have checked: copy anyway'))),
         el('pre', { class: 'note-text', id: 'noteText', tabindex: '0', 'aria-live': 'polite' }),
         el('div', { class: 'preview-foot' },
             el('span', { class: 'muted', text: 'Check the note before you file it.' }),
             el('div', { class: 'preview-actions' },
                 el('button', { type: 'button', class: 'btn ghost small', id: 'printAdvice', onclick: printAdvice }, icon('printer', 16), el('span', { text: 'Patient advice' })),
-                el('button', { type: 'button', class: 'btn secondary small', onclick: () => clearSession(block) }, icon('trash-2', 16), el('span', { text: 'Clear' })),
+                el('button', { type: 'button', class: 'btn secondary small', onclick: () => clearSession(block) }, icon('trash-2', 16), el('span', { text: 'Clear this block' })),
                 el('button', { type: 'button', class: 'btn primary small', id: 'copyBtn', onclick: () => copyNote(block) }, icon('copy', 16), el('span', { text: 'Copy note' })))),
         el('p', { class: 'status', id: 'copyStatus', role: 'status' }));
 
@@ -251,9 +285,22 @@ function renderDo(block, proto, trust) {
         el('button', { type: 'button', class: 'btn primary wide', onclick: () => copyNote(block) }, icon('copy', 16), el('span', { text: 'Copy note' })));
 
     main.append(nav, el('div', { class: 'layout' }, el('div', {}, form, copyBar), preview));
-    form.addEventListener('input', () => update(block));
-    form.addEventListener('change', () => update(block));
+    const edited = () => { s.touched = true; update(block); };
+    form.addEventListener('input', edited);
+    form.addEventListener('change', edited);
     update(block);
+}
+
+// Shown instead of the form, so one patient's entries are never mistaken for the next patient's.
+function resumePrompt(block, key) {
+    const open = () => { openRecord = key; renderBlock(block, 'do'); main.focus({ preventScroll: true }); };
+    return el('section', { class: 'card', id: 'resumePrompt' },
+        el('h2', { text: 'Continue the earlier entries?' }),
+        el('p', { text: `This block already has entries from ${fmtDate(sessions[key].started)}. Continue only if they are for the same patient.` }),
+        el('div', { class: 'row wrap' },
+            el('button', { type: 'button', class: 'btn primary', id: 'startNew', onclick: () => { delete sessions[key]; open(); } }, 'Start a new note'),
+            el('button', { type: 'button', class: 'btn secondary', id: 'resumeNote', onclick: open }, 'Continue the earlier note')),
+        el('p', { class: 'hint after', text: 'Starting a new note clears the earlier entries for this block.' }));
 }
 
 function card(num, title, id, ...children) {
@@ -264,7 +311,27 @@ function card(num, title, id, ...children) {
 
 function detailsCard(block, s) {
     const when = el('input', { type: 'datetime-local', id: 'f-when', value: s.when });
-    when.addEventListener('input', () => { s.when = when.value; });
+    const obs = protocolFor(block).observations;
+    const obsPrompt = el('div', { class: 'callout amber', id: 'obsPrompt', role: 'status', hidden: true });
+    const drawObsPrompt = () => {
+        obsPrompt.hidden = !obsNeedConfirming(s, obs);
+        if (obsPrompt.hidden) { obsPrompt.replaceChildren(); return; }
+        const settle = (keep) => {
+            if (!keep) timedObsTicked(s, obs).forEach((t) => { s.after.obs[t.id] = false; });
+            s.obsTickedFor = '';
+            drawObsPrompt();
+            if (redrawObs) redrawObs(true);
+            update(block);
+            when.focus();
+        };
+        obsPrompt.replaceChildren(el('div', {},
+            el('p', { text: `The block time has changed, so the observation times have moved. Already ticked: ${timedObsTicked(s, obs).map((t) => t.label.toLowerCase()).join(', ')}. Do these ticks still apply?` }),
+            el('div', { class: 'row wrap' },
+                el('button', { type: 'button', class: 'btn secondary small', id: 'obsKeep', onclick: () => settle(true) }, 'Keep the ticks'),
+                el('button', { type: 'button', class: 'btn secondary small', id: 'obsClear', onclick: () => settle(false) }, 'Clear the ticks'))));
+    };
+    drawObsPrompt();
+    when.addEventListener('input', () => { changeWhen(s, when.value, obs); drawObsPrompt(); });
     const retro = el('input', { type: 'checkbox', id: 'f-retro', checked: s.retrospective });
     retro.addEventListener('change', () => { s.retrospective = retro.checked; });
     const ind = el('select', { id: 'f-indication' },
@@ -277,8 +344,10 @@ function detailsCard(block, s) {
     other.addEventListener('input', () => { s.indicationOther = other.value; });
     return card(0, 'Details', 'sec-0',
         el('div', { class: 'row wrap' },
-            el('div', { class: 'grow field' }, el('label', { class: 'label', for: 'f-when', text: 'Date and time of block' }), when),
+            el('div', { class: 'grow field' }, el('label', { class: 'label', for: 'f-when', text: 'Date and time of block' }), when,
+                el('p', { class: 'hint after', text: 'Filled in with the time you opened this page. Change it if the block was given at another time.' })),
             el('div', { class: 'grow field' }, el('label', { class: 'label', for: 'f-indication', text: 'Indication' }), ind)),
+        obsPrompt,
         otherWrap,
         el('label', { class: 'flag' }, retro, el('span', { text: 'I am writing this note after the event' })));
 }
@@ -324,21 +393,57 @@ function teachFor(block, sec) {
     }
 }
 
-function choiceButtons(name, options, current, onPick) {
-    const wrap = el('div', { class: 'options', role: 'radiogroup', 'data-field': name });
+// Arrow keys move between the options of a radio group, and only one option is in the tab order.
+function radioKeys(wrap) {
+    wrap.addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        const radios = [...wrap.querySelectorAll('[role="radio"]')];
+        const at = radios.indexOf(e.target.closest('[role="radio"]'));
+        if (!step || at < 0) return;
+        e.preventDefault();
+        const next = radios[(at + step + radios.length) % radios.length];
+        next.focus();
+        if (next.getAttribute('aria-checked') !== 'true') next.click();
+    });
+}
+
+function markRadio(wrap, isPicked) {
+    const radios = [...wrap.querySelectorAll('[role="radio"]')];
+    radios.forEach((r) => r.setAttribute('aria-checked', String(isPicked(r))));
+    const inTabOrder = radios.find(isPicked) || radios[0];
+    radios.forEach((r) => { r.tabIndex = r === inTabOrder ? 0 : -1; });
+}
+
+// `label` is the question, read out with the group. Pressing the chosen option again clears it.
+function choiceButtons(name, label, options, current, onPick) {
+    const wrap = el('div', { class: 'options', role: 'radiogroup', 'aria-label': label, 'data-field': name });
     options.forEach((o) => {
-        const b = el('button', { type: 'button', class: 'option choice', role: 'radio', 'aria-checked': String(current === o), text: o });
+        const b = el('button', { type: 'button', class: 'option choice', role: 'radio', text: o });
         b.addEventListener('click', () => {
-            const next = current === o ? '' : o;
-            current = next;
-            wrap.querySelectorAll('.option').forEach((x) => x.setAttribute('aria-checked', String(x.textContent === next)));
+            const next = b.getAttribute('aria-checked') === 'true' ? '' : o;
+            markRadio(wrap, (x) => x.textContent === next);
             onPick(next);
             wrap.dispatchEvent(new Event('change', { bubbles: true }));
         });
         wrap.append(b);
     });
+    markRadio(wrap, (x) => x.textContent === current);
+    radioKeys(wrap);
     return wrap;
 }
+
+// Shows or clears the message under a field whose entry cannot be used.
+function fieldError(id) { return el('p', { class: 'field-error', id: id + '-error', role: 'alert', hidden: true }); }
+function setFieldError(id, message) {
+    const input = document.getElementById(id);
+    const box = document.getElementById(id + '-error');
+    if (!input || !box) return;
+    box.hidden = !message;
+    if (box.textContent !== message) box.textContent = message;
+    if (message) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', box.id); }
+    else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); }
+}
+const NUMBER_ERROR = 'Not a valid number. Use digits and one decimal point.';
 
 function checkTile(id, label, checked, onChange, extraClass = '') {
     const input = el('input', { type: 'checkbox', id, checked });
@@ -382,11 +487,18 @@ function itemField(sec, item, s) {
         det.addEventListener('input', () => { s.answers[detKey] = det.value; });
         const detWrap = el('div', { class: 'details-wrap', hidden: !(item.details && item.details.includes(s.answers[key])) },
             el('label', { class: 'label small', for: domId + '-details', text: item.detailsLabel || 'Details' }), det);
+        const sideNote = item.sets === 'side' ? el('div', { class: 'callout amber', id: 'sideNotice', role: 'status', hidden: true }) : null;
         wrap.append(el('span', { class: 'label', text: item.label }),
-            choiceButtons(key, item.options, s.answers[key] || '', (v) => {
+            choiceButtons(key, item.label, item.options, s.answers[key] || '', (v) => {
                 s.answers[key] = v;
                 detWrap.hidden = !(item.details && item.details.includes(v));
-            }), detWrap);
+                if (sideNote) {
+                    const cleared = clearSideChecks(s);
+                    cleared.forEach((k) => { document.getElementById('f-' + k.replace('.', '-')).checked = false; });
+                    if (cleared.length) sideNote.textContent = 'The side has changed, so the Stop Before You Block ticks for site, side and signature have been cleared. Confirm them again for this side.';
+                    if (cleared.length) sideNote.hidden = false;
+                }
+            }), detWrap, sideNote || '');
     }
     const n = appNote(item.appNote);
     if (n) wrap.append(n);
@@ -404,15 +516,15 @@ function listField(sec, s) {
         items.forEach((label, i) => {
             rows.append(el('div', { class: 'contra-row' },
                 el('span', { class: 'contra-label', text: label }),
-                choiceButtons(`${sec.id}-${i}`, ['Absent', 'Present'], marks[i] === 'absent' ? 'Absent' : marks[i] === 'present' ? 'Present' : '', (v) => {
+                choiceButtons(`${sec.id}-${i}`, label, ['Absent', 'Present'], marks[i] === 'absent' ? 'Absent' : marks[i] === 'present' ? 'Present' : '', (v) => {
                     marks[i] = v ? v.toLowerCase() : '';
                 })));
         });
         wrap.append(rows);
-        const allAbsent = el('button', { type: 'button', class: 'link-btn', text: 'Mark all absent' });
+        const allAbsent = el('button', { type: 'button', class: 'link-btn', text: 'Mark unanswered as absent' });
         allAbsent.addEventListener('click', () => {
-            items.forEach((_, i) => { marks[i] = 'absent'; });
-            rows.querySelectorAll('.contra-row').forEach((r) => r.querySelectorAll('.option').forEach((o) => o.setAttribute('aria-checked', String(o.textContent === 'Absent'))));
+            markUnansweredAbsent(marks, items.length);
+            rows.querySelectorAll('.options').forEach((r, i) => markRadio(r, (x) => x.textContent.toLowerCase() === marks[i]));
             wrap.dispatchEvent(new Event('change', { bubbles: true }));
         });
         wrap.append(allAbsent);
@@ -452,26 +564,25 @@ function doseStep(block, proto, s) {
     const skinMl = numberInput('f-skinMl', d.skinMl);
     const result = el('div', { id: 'doseResult', 'aria-live': 'polite' });
 
-    const clean = (v) => v.replace(',', '.').replace(/[^\d.]/g, '');
-    weight.addEventListener('input', () => { d.weight = clean(weight.value); refreshDose(block, proto, s); });
+    weight.addEventListener('input', () => { d.weight = weight.value; refreshDose(block, proto, s); });
     est.addEventListener('change', () => { d.weightEstimated = est.checked; });
     drug.addEventListener('change', () => { d.drug = drug.value; refreshDose(block, proto, s); });
-    ml.addEventListener('input', () => { d.ml = clean(ml.value); refreshDose(block, proto, s); });
+    ml.addEventListener('input', () => { d.ml = ml.value; refreshDose(block, proto, s); });
     skin.addEventListener('change', () => { d.skinDrug = skin.value; refreshDose(block, proto, s); });
-    skinMl.addEventListener('input', () => { d.skinMl = clean(skinMl.value); refreshDose(block, proto, s); });
+    skinMl.addEventListener('input', () => { d.skinMl = skinMl.value; refreshDose(block, proto, s); });
 
     wrap.append(
         el('div', { class: 'row wrap' },
-            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-weight', text: 'Weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' }))),
+            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-weight', text: 'Weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' })), fieldError('f-weight')),
             el('label', { class: 'flag inline' }, est, el('span', { text: 'Estimated weight' }))),
         el('div', { id: 'trustDose' }),
         el('div', { class: 'row wrap' },
             el('div', { class: 'grow field' }, el('label', { class: 'label', for: 'f-drug', text: 'Block local anaesthetic' }), drug),
-            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-ml', text: 'Volume given' }), el('div', { class: 'input-unit number' }, ml, el('span', { class: 'unit', text: 'ml' })))),
+            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-ml', text: 'Volume given' }), el('div', { class: 'input-unit number' }, ml, el('span', { class: 'unit', text: 'ml' })), fieldError('f-ml'))),
         el('div', { class: 'row wrap' },
             el('div', { class: 'grow field' }, el('label', { class: 'label', for: 'f-skinDrug', text: 'Skin local anaesthetic' }), skin),
-            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-skinMl', text: 'Volume given' }), el('div', { class: 'input-unit number' }, skinMl, el('span', { class: 'unit', text: 'ml' })))),
-        el('p', { class: 'hint', text: 'Enter the volumes actually given. Leave a volume empty if that drug was not used.' }),
+            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-skinMl', text: 'Volume given' }), el('div', { class: 'input-unit number' }, skinMl, el('span', { class: 'unit', text: 'ml' })), fieldError('f-skinMl'))),
+        el('p', { class: 'hint', text: 'Enter the volumes actually given. Leave the skin volume empty if it was not used. If no block drug was injected, enter 0.' }),
         result,
         teach('Teach me: why doses add up',
             el('p', { text: 'Local anaesthetics have additive toxicity. If you give lidocaine for the skin and bupivacaine for the block, each uses up part of the patient’s safe total. The app shows each drug as a share of its own maximum and adds them together.' }),
@@ -482,10 +593,11 @@ function doseStep(block, proto, s) {
 
 function refreshDose(block, proto, s) {
     const d = s.dose;
-    const w = Number(d.weight);
+    const w = parseAmount(d.weight).value;
     const trustBox = document.getElementById('trustDose');
     const result = document.getElementById('doseResult');
     if (!trustBox || !result) return;
+    [['f-weight', d.weight], ['f-ml', d.ml], ['f-skinMl', d.skinMl]].forEach(([id, v]) => setFieldError(id, parseAmount(v).invalid ? NUMBER_ERROR : ''));
     trustBox.replaceChildren();
     if (proto.doseTable) {
         const tbl = proto.doseTable;
@@ -502,7 +614,7 @@ function refreshDose(block, proto, s) {
                 document.getElementById('f-ml').value = d.ml;
                 const drug = document.getElementById('f-drug');
                 drug.value = tbl.drugKey; d.drug = tbl.drugKey;
-                refreshDose(block, proto, s); update(block);
+                s.touched = true; refreshDose(block, proto, s); update(block);
             });
             parts.push(el('div', { class: 'row wrap' }, el('span', { text: `Trust table for ${w} kg: ${band.band.text}` }), use));
         }
@@ -510,7 +622,7 @@ function refreshDose(block, proto, s) {
         skinBtn.addEventListener('click', () => {
             d.skinDrug = tbl.skinDrug.key; d.skinMl = String(tbl.skinDrug.volume);
             document.getElementById('f-skinDrug').value = d.skinDrug; document.getElementById('f-skinMl').value = d.skinMl;
-            refreshDose(block, proto, s); update(block);
+            s.touched = true; refreshDose(block, proto, s); update(block);
         });
         parts.push(skinBtn);
         trustBox.append(el('div', { class: 'trust-dose' }, ...parts));
@@ -520,14 +632,15 @@ function refreshDose(block, proto, s) {
     if (!(w > 0)) { result.append(el('p', { class: 'hint', text: 'Enter the weight to see the maximum doses.' })); return; }
     const mx = maxDose(d.drug, w);
     const entries = [{ drug: d.drug, ml: d.ml }, { drug: d.skinDrug, ml: d.skinMl }];
-    const chk = doseCheck(w, entries);
+    const chk = doseCheck(d.weight, entries);
     const rows = chk.lines.map((l) => el('li', { text: `${l.label}: ${l.ml} ml = ${l.mg} mg (${l.mgPerKg} mg/kg), ${l.percent}% of its maximum ${l.maxMg} mg` }));
     result.append(el('div', { class: 'computed-value', 'data-tone': chk.tone },
         el('p', { class: 'calc-title' }, icon('scale', 16), 'App dose check (not part of the LocSSIP)'),
         el('p', { text: `Maximum ${DRUGS[d.drug].label} for ${w} kg: ${mx.mg} mg = ${mx.ml} ml${mx.capped ? ' (150 mg cap applies)' : ''}, if nothing else is given.` }),
         rows.length ? el('ul', { class: 'bullets' }, rows) : null,
+        chk.invalid ? el('p', {}, el('strong', { text: 'No total shown: ' }), 'one of the volumes is not a valid number. Correct it first.') : null,
         chk.totalPercent !== null && rows.length ? el('p', {}, el('strong', { text: `Total: ${chk.totalPercent}% of the calculated maximum.` }),
-            chk.tone === 'red' ? ' This is over the maximum. Stop and recheck before giving any more.' : chk.tone === 'amber' ? ' Close to the maximum.' : '') : null,
+            chk.tone === 'red' ? ' This is over the maximum. Stop and recheck before giving any more.' : chk.atLimit ? ' This is at the maximum.' : chk.tone === 'amber' ? ' Close to the maximum.' : '') : null,
         el('p', { class: 'muted small', text: 'Based on actual body weight, plain solutions: bupivacaine and levobupivacaine 2 mg/kg (150 mg cap), lidocaine 3 mg/kg (200 mg cap). Follow your Trust’s guidance where it differs.' })));
 }
 
@@ -547,9 +660,9 @@ function procedureStep(block, s) {
 
     return el('div', {},
         el('div', { class: 'field-wrap' }, el('label', { class: 'label', for: 'f-machine', text: 'Ultrasound machine' }), machine, mOtherWrap),
-        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Probe' }), choiceButtons('probe', PROCEDURE_OPTIONS.probe, p.probe || '', (v) => { p.probe = v; })),
-        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Needle' }), choiceButtons('needle', PROCEDURE_OPTIONS.needle, p.needle || '', (v) => { p.needle = v; nOtherWrap.hidden = v !== 'Other'; }), nOtherWrap),
-        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Approach' }), choiceButtons('approach', PROCEDURE_OPTIONS.approach, p.approach || '', (v) => { p.approach = v; })),
+        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Probe' }), choiceButtons('probe', 'Probe', PROCEDURE_OPTIONS.probe, p.probe || '', (v) => { p.probe = v; })),
+        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Needle' }), choiceButtons('needle', 'Needle', PROCEDURE_OPTIONS.needle, p.needle || '', (v) => { p.needle = v; nOtherWrap.hidden = v !== 'Other'; }), nOtherWrap),
+        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Approach' }), choiceButtons('approach', 'Approach', PROCEDURE_OPTIONS.approach, p.approach || '', (v) => { p.approach = v; })),
         el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Tick what you did and saw' }),
             el('div', { class: 'options stack' }, PROCEDURE_OPTIONS.checks.map(([k, label]) => checkTile('f-p-' + k, label, !!p[k], (v) => { p[k] = v; })))),
         el('div', { class: 'field-wrap' }, el('label', { class: 'label', for: 'f-procNotes', text: 'Procedure notes' }), notes),
@@ -567,8 +680,10 @@ function afterStep(block, proto, s) {
     a.obs = a.obs || {};
     const pain = (k, label) => {
         const inp = numberInput('f-' + k, a[k], { maxlength: '2' });
-        inp.addEventListener('input', () => { const v = inp.value.replace(/\D/g, ''); a[k] = v !== '' && Number(v) <= 10 ? v : ''; });
-        return el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-' + k, text: label }), el('div', { class: 'input-unit number' }, inp, el('span', { class: 'unit', text: '/ 10' })));
+        const check = () => setFieldError('f-' + k, painScoreValid(a[k]) ? '' : 'Enter a whole number from 0 to 10.');
+        inp.addEventListener('input', () => { a[k] = inp.value.trim(); check(); });
+        queueMicrotask(check);
+        return el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-' + k, text: label }), el('div', { class: 'input-unit number' }, inp, el('span', { class: 'unit', text: '/ 10' })), fieldError('f-' + k));
     };
     const compDetails = el('input', { type: 'text', id: 'f-compDetails', value: a.complicationDetails || '', placeholder: 'What happened and what was done (no patient details)' });
     compDetails.addEventListener('input', () => { a.complicationDetails = compDetails.value; });
@@ -582,10 +697,10 @@ function afterStep(block, proto, s) {
     const obs = proto.observations;
     const obsList = el('div', { class: 'options stack', id: 'obsList' });
     let drawnFor = null;
-    const drawObs = () => {
-        if (drawnFor === s.when) return;
+    const drawObs = (force) => {
+        if (drawnFor === s.when && !force) return;
         drawnFor = s.when;
-        obsList.replaceChildren(...obs.times.map((t) => checkTile('f-obs-' + t.id, `${t.label}${t.minutes !== null && s.when ? ` · due ${addMinutes(s.when, t.minutes)}` : ''}`, !!a.obs[t.id], (v) => { a.obs[t.id] = v; })));
+        obsList.replaceChildren(...obs.times.map((t) => checkTile('f-obs-' + t.id, `${t.label}${t.minutes !== null && s.when ? ` · due ${addMinutes(s.when, t.minutes, s.whenMs)}` : ''}`, !!a.obs[t.id], (v) => { a.obs[t.id] = v; })));
     };
     drawObs();
     redrawObs = drawObs;
@@ -594,10 +709,10 @@ function afterStep(block, proto, s) {
 
     return el('div', {},
         el('div', { class: 'row wrap' }, pain('painBefore', 'Pain score before'), pain('painAfter', 'Pain score after')),
-        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Cold sensation at 15 minutes' }), choiceButtons('cold15', COLD_OPTIONS, a.cold15 || '', (v) => { a.cold15 = v; })),
-        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Cold sensation at 30 minutes' }), choiceButtons('cold30', COLD_OPTIONS, a.cold30 || '', (v) => { a.cold30 = v; })),
+        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Cold sensation at 15 minutes' }), choiceButtons('cold15', 'Cold sensation at 15 minutes', COLD_OPTIONS, a.cold15 || '', (v) => { a.cold15 = v; })),
+        el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Cold sensation at 30 minutes' }), choiceButtons('cold30', 'Cold sensation at 30 minutes', COLD_OPTIONS, a.cold30 || '', (v) => { a.cold30 = v; })),
         el('div', { class: 'field-wrap' }, el('span', { class: 'label', text: 'Complications' }),
-            choiceButtons('complications', ['None observed', 'Yes'], a.complications === 'none' ? 'None observed' : a.complications === 'yes' ? 'Yes' : '', (v) => {
+            choiceButtons('complications', 'Complications', ['None observed', 'Yes'], a.complications === 'none' ? 'None observed' : a.complications === 'yes' ? 'Yes' : '', (v) => {
                 a.complications = v === 'None observed' ? 'none' : v === 'Yes' ? 'yes' : '';
                 compWrap.hidden = a.complications !== 'yes';
             }), compWrap,
@@ -630,13 +745,12 @@ function update(block) {
     pre.textContent = text;
     pre.dataset.empty = String(empty);
     const chip = document.getElementById('missingChip');
-    chip.textContent = missing.length ? `${missing.length} not recorded` : 'All recorded';
+    chip.textContent = missing.length ? `${missing.length} not recorded` : 'No gaps listed';
     chip.className = 'chip ' + (missing.length ? 'amber' : 'green');
 
-    const ids = findIdentifiers(freeText(s));
-    const warn = document.getElementById('idWarning');
-    warn.hidden = ids.length === 0;
-    warn.textContent = ids.length ? `This looks like it may contain ${ids.join(', ')}. Please remove patient details before copying.` : '';
+    const ids = noteIdentifiers(s, text);
+    document.getElementById('idWarning').hidden = ids.length === 0;
+    document.getElementById('idWarningText').textContent = ids.length ? `This looks like it may contain ${ids.join(', ')}. Please remove patient details before copying.` : '';
 
     // Step nav progress
     proto.sections.forEach((sec, i) => {
@@ -653,13 +767,20 @@ function sectionTouched(sec, s) {
     return (sec.items || []).some((it) => s.answers[`${sec.id}.${it.id}`]);
 }
 
-async function copyNote(block) {
+async function copyNote(block, reviewed = false) {
     const proto = protocolFor(block);
     const s = sessionFor(block);
     const t = trustById(trustId());
     const { text, empty } = renderNote(block, proto, s, { trustName: t ? t.name : '' });
     const status = document.getElementById('copyStatus');
     if (empty) { status.textContent = 'Nothing to copy yet: work through the checklist first.'; return; }
+    if (!reviewed && noteIdentifiers(s, text).length) {
+        const warn = document.getElementById('idWarning');
+        status.textContent = 'Not copied: check the warning about patient details first.';
+        warn.scrollIntoView({ block: 'center' });
+        warn.focus({ preventScroll: true });
+        return;
+    }
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
         const range = document.createRange();
@@ -670,11 +791,11 @@ async function copyNote(block) {
 }
 
 function clearSession(block) {
-    const proto = protocolFor(block);
-    delete sessions[block.id + ':' + proto.id];
+    delete sessions[recordKey(block)];
     renderBlock(block, 'do');
+    const others = heldBlocks();
     const st = document.getElementById('copyStatus');
-    if (st) st.textContent = 'Cleared.';
+    if (st) st.textContent = 'Cleared for this block.' + (others.length ? ` Entries are still held for: ${others.map((b) => b.name).join(', ')}. Clear them on the home page.` : '');
 }
 
 function printAdvice() {
@@ -734,11 +855,13 @@ function renderLearn(block) {
     seg.addEventListener('click', (e) => {
         const b = e.target.closest('.seg');
         if (!b) return;
-        seg.querySelectorAll('.seg').forEach((x) => x.setAttribute('aria-checked', x === b ? 'true' : 'false'));
+        markRadio(seg, (x) => x === b);
         diagramPane.hidden = b.dataset.pane !== 'diagram';
         if (scanPane) scanPane.hidden = b.dataset.pane !== 'scan';
         if (b.dataset.pane === 'diagram') draw();
     });
+    markRadio(seg, (x) => x.dataset.pane === 'diagram');
+    radioKeys(seg);
 
     const probeFig = media ? el('figure', { class: 'probe-fig' },
         el('img', { src: media.probe.src, alt: media.probe.alt, width: String(media.probe.w), height: String(media.probe.h), loading: 'lazy', decoding: 'async' }),
@@ -789,8 +912,11 @@ function renderSafety() {
     const sex = el('select', { id: 'c-sex' }, el('option', { value: 'M', text: 'Male' }), el('option', { value: 'F', text: 'Female' }));
     const out = el('div', { id: 'calcOut', 'aria-live': 'polite' });
     const calc = () => {
-        const w = Number(weight.value.replace(',', '.'));
-        const h = Number(height.value.replace(',', '.'));
+        const w = parseAmount(weight.value).value;
+        const h = parseAmount(height.value).value;
+        const badHeight = parseAmount(height.value).invalid;
+        setFieldError('c-weight', parseAmount(weight.value).invalid ? NUMBER_ERROR : '');
+        setFieldError('c-height', badHeight ? NUMBER_ERROR : '');
         out.replaceChildren();
         if (!(w > 0)) { out.append(el('p', { class: 'hint', text: 'Enter a weight.' })); return; }
         const ibw = idealBodyWeight(sex.value, h);
@@ -801,8 +927,8 @@ function renderSafety() {
         });
         const lip = lipidDoses(w);
         out.append(
-            el('p', { text: ibw ? `Ideal body weight ${ibw} kg. Dosing weight used: ${dw} kg (the lower of actual and ideal).` : `Dosing weight used: ${dw} kg (actual weight; add a height to compare with ideal body weight).` }),
-            el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Drug (plain)' }), el('th', { text: 'Maximum' }), el('th', { text: 'Volume' }))), el('tbody', {}, rows))),
+            el('p', { text: badHeight ? 'No maximum doses shown: the height is not a valid number. Correct it or clear it.' : ibw ? `Ideal body weight ${ibw} kg. Dosing weight used: ${dw} kg (the lower of actual and ideal).` : `Dosing weight used: ${dw} kg (actual weight; add a height to compare with ideal body weight).` }),
+            badHeight ? '' : el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Drug (plain)' }), el('th', { text: 'Maximum' }), el('th', { text: 'Volume' }))), el('tbody', {}, rows))),
             el('p', { class: 'hint', text: 'Each maximum assumes no other local anaesthetic is given. Doses of different drugs add together.' }),
             el('div', { class: 'computed-value', 'data-tone': 'red' },
                 el('p', { class: 'calc-title' }, icon('circle-alert', 16), `Lipid emulsion 20% for ${w} kg (actual weight)`),
@@ -818,8 +944,8 @@ function renderSafety() {
         el('section', { class: 'card' },
             el('h2', {}, icon('scale', 18), ' Maximum dose calculator'),
             el('div', { class: 'row wrap' },
-                el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-weight', text: 'Actual weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' }))),
-                el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-height', text: 'Height (optional)' }), el('div', { class: 'input-unit number' }, height, el('span', { class: 'unit', text: 'cm' }))),
+                el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-weight', text: 'Actual weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' })), fieldError('c-weight')),
+                el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-height', text: 'Height (optional)' }), el('div', { class: 'input-unit number' }, height, el('span', { class: 'unit', text: 'cm' })), fieldError('c-height')),
                 el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-sex', text: 'Sex (for ideal body weight)' }), sex)),
             out),
         el('section', { class: 'card last' },
@@ -840,7 +966,7 @@ function route() {
     const m = location.hash.match(/^#\/b\/([a-z]+)(?:\/(learn|safety))?$/);
     const block = m && blockById(m[1]);
     if (block) renderBlock(block, m[2] || 'do');
-    else renderHome();
+    else { openRecord = ''; renderHome(); }
     window.scrollTo(0, 0);
     main.focus({ preventScroll: true });
 }
@@ -864,5 +990,6 @@ document.getElementById('themeBtn').addEventListener('click', () => {
 
 // Only handle in-app routes; plain "#sec-n" anchors are scroll targets.
 window.addEventListener('hashchange', () => { if (location.hash === '' || location.hash.startsWith('#/')) route(); });
+window.addEventListener('storage', () => { trustChangedElsewhere = savedTrust() !== trustId(); showTrustNotice(); });
 themeIcon();
 route();

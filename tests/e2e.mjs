@@ -10,9 +10,11 @@ const { chromium } = require('playwright');
 const root = new URL('..', import.meta.url).pathname;
 const csp = readFileSync(join(root, 'netlify.toml'), 'utf8').match(/Content-Security-Policy = "([^"]+)"/)[1];
 const types = { '.woff2': 'font/woff2', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+let failing = ''; // a path that answers 503, for the service worker check
 const server = createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (p.endsWith('/')) p += 'index.html';
+    if (failing && p === failing) { res.writeHead(503); return res.end(); }
     const f = join(root, p);
     if (!existsSync(f) || !statSync(f).isFile()) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'Content-Type': types[extname(f)] || 'application/octet-stream', 'Content-Security-Policy': csp });
@@ -66,7 +68,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-
     await page.click('label[for="f-pre-consent"]');
     await page.click('[data-field="pre.side"] >> text=LEFT');
     await page.click('[data-field="pre.allergies"] >> text=No');
-    await page.click('text=Mark all absent');
+    await page.click('text=Mark unanswered as absent');
     await page.click('text=Tick all discussed');
     await page.fill('#f-weight', '45');
     check((await page.textContent('#trustDose')).includes('30mls of 0.25%'), `${name}: Trust table picks <50kg band`);
@@ -128,6 +130,171 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-
     check(errors.length === 0, `${name}: no console errors ${errors.join(' | ')}`);
     await ctx.close();
 }
+
+// Regression checks for docs/perplexity-review-astra.md, each in a fresh context at the smallest size.
+async function scenario(name, hash, fn, options = {}) {
+    const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, permissions: ['clipboard-read', 'clipboard-write'], timezoneId: 'Europe/London', serviceWorkers: 'block', ...options });
+    ctx.setDefaultTimeout(4000);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const ok = (value, msg) => check(value, `${name}: ${msg}`);
+    try {
+        await page.goto(base + hash);
+        await fn(page, ok, ctx);
+        ok(errors.length === 0, `no page errors ${errors.join(' | ')}`);
+    } catch (e) { ok(false, e.message.split('\n')[0]); }
+    await ctx.close();
+}
+const noteOf = (page) => page.textContent('#noteText');
+const checkedIn = (page, field) => page.$$eval(`[data-field="${field}"] [aria-checked="true"]`, (x) => x.map((o) => o.textContent).join());
+
+await scenario('B01 invalid volume', '#/b/femoral', async (page, ok) => {
+    await page.fill('#f-weight', '45');
+    await page.fill('#f-ml', '3..0');
+    await page.fill('#f-skinMl', '5');
+    ok(!/Total/.test(await page.textContent('#doseResult')), 'no total on screen');
+    ok(!/Total local anaesthetic/.test(await noteOf(page)), 'no total in the note');
+    ok(await page.isVisible('#f-ml-error') && await page.getAttribute('#f-ml', 'aria-invalid') === 'true', 'field marked');
+    await page.fill('#f-ml', '30');
+    ok(!(await page.isVisible('#f-ml-error')) && /Total: 120%/.test(await page.textContent('#doseResult')), 'total returns once corrected');
+});
+
+await scenario('B01 invalid height', '#/b/femoral/safety', async (page, ok) => {
+    await page.fill('#c-weight', '100');
+    await page.fill('#c-height', '15o');
+    const out = await page.textContent('#calcOut');
+    ok(!/Levobupivacaine/.test(out) && /Bolus 150 ml/.test(out), 'maximum doses withheld, lipid doses kept');
+});
+
+await scenario('B02 just over the maximum', '#/b/femoral', async (page, ok) => {
+    await page.selectOption('#f-drug', 'bupi05');
+    await page.fill('#f-weight', '75');
+    await page.fill('#f-ml', '30.1');
+    ok(await page.getAttribute('#doseResult .computed-value', 'data-tone') === 'red', '150.5 mg against 150 mg is red');
+    ok(/100\.3%/.test(await page.textContent('#doseResult')), 'percentage shows the excess');
+    await page.fill('#f-ml', '30');
+    ok(/This is at the maximum/.test(await page.textContent('#doseResult')), 'exactly at the maximum is said separately');
+});
+
+await scenario('B03 side change', '#/b/femoral', async (page, ok) => {
+    await page.click('[data-field="pre.side"] >> text=Left');
+    await page.click('label[for="f-sbyb-siteMarked"]');
+    await page.click('label[for="f-sbyb-sideSite"]');
+    await page.click('[data-field="pre.side"] >> text=Right');
+    ok(!(await page.isChecked('#f-sbyb-sideSite')) && !(await page.isChecked('#f-sbyb-siteMarked')), 'side and site ticks cleared');
+    ok(await page.isVisible('#sideNotice'), 'reason shown');
+    ok(/Side: Right/.test(await noteOf(page)) && !/needle insertion: yes/.test(await noteOf(page)), 'note makes no claim about the new side');
+    await page.click('label[for="f-sbyb-sideSite"]');
+    ok(/needle insertion: yes/.test(await noteOf(page)), 'can be confirmed again');
+});
+
+await scenario('B04 bulk absent', '#/b/femoral', async (page, ok) => {
+    await page.click('[data-field="contra-0"] >> text=Present');
+    await page.click('#sec-2 .link-btn');
+    ok(await checkedIn(page, 'contra-0') === 'Present' && await checkedIn(page, 'contra-1') === 'Absent', 'present answer kept, others marked absent');
+    await page.click('[data-field="contra-1"] >> text=Present');
+    ok(await checkedIn(page, 'contra-1') === 'Present', 'Present works after the shortcut');
+    await page.click('[data-field="contra-2"] >> text=Absent');
+    ok(await checkedIn(page, 'contra-2') === '', 'pressing the chosen answer clears it after the shortcut');
+});
+
+await scenario('B05 Trust changed in another tab', '#/b/fib', async (page, ok, ctx) => {
+    await page.fill('#f-weight', '60');
+    const other = await ctx.newPage();
+    await other.goto(base);
+    await other.selectOption('#trustSelect', 'uhb');
+    await page.waitForTimeout(200);
+    await page.fill('#f-ml', '20');
+    const note = await noteOf(page);
+    ok(/generic checklist/.test(note) && /Weight: 60 kg/.test(note) && !/UHB465/.test(note), 'open form keeps its checklist and entries');
+    ok(await page.isVisible('#trustNotice'), 'told about the change');
+    await page.click('.tab >> text=Learn');
+    await page.click('.tab >> text=Do the block');
+    ok(await page.inputValue('#f-weight') === '60', 'entries kept across tabs');
+});
+
+await scenario('B06 blank note', '#/b/fib', async (page, ok) => {
+    await page.evaluate(() => navigator.clipboard.writeText('before'));
+    await page.click('.copy-bar >> text=Copy note');
+    ok(await page.evaluate(() => navigator.clipboard.readText()) === 'before', 'blank note is not copied');
+    ok(await page.$eval('.preview', (p) => [...p.querySelectorAll('.preview-actions .btn')].every((b) => b.getBoundingClientRect().right <= p.getBoundingClientRect().right)), 'note buttons stay inside the card');
+});
+
+await scenario('B07 returning to a block', '#/b/femoral', async (page, ok) => {
+    await page.click('[data-field="pre.side"] >> text=Right');
+    await page.fill('#f-weight', '45');
+    await page.click('.back');
+    ok(/Femoral Nerve Block/.test(await page.textContent('#main > .callout')), 'home page says entries are held');
+    await page.click('.block-card[data-id="femoral"]');
+    ok(await page.isVisible('#resumePrompt') && await page.locator('#noteText').count() === 0, 'asked before earlier entries are shown');
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll on the question');
+    await page.click('#resumeNote');
+    ok(await page.inputValue('#f-weight') === '45', 'can continue');
+    await page.click('.back');
+    await page.click('.block-card[data-id="femoral"]');
+    await page.click('#startNew');
+    ok(await page.inputValue('#f-weight') === '' && !/Side: Right/.test(await noteOf(page)), 'can start a new note');
+    await page.fill('#f-weight', '50');
+    await page.click('.back');
+    await page.click('#clearAll');
+    await page.click('.block-card[data-id="femoral"]');
+    ok(await page.locator('#resumePrompt').count() === 0 && await page.inputValue('#f-weight') === '', 'clear all removes every entry');
+});
+
+await scenario('B08 identifier warning', '#/b/femoral', async (page, ok) => {
+    await page.evaluate(() => navigator.clipboard.writeText('before'));
+    await page.fill('#f-procNotes', 'DOB');
+    await page.click('.copy-bar >> text=Copy note');
+    ok(await page.evaluate(() => navigator.clipboard.readText()) === 'before', 'sticky Copy does not copy flagged text');
+    ok(await page.$eval('#idWarning', (w) => { const r = w.getBoundingClientRect(); return document.activeElement === w && r.top >= 0 && r.bottom <= innerHeight; }), 'warning in view and focused');
+    await page.click('#copyAnyway');
+    ok(/DOB/.test(await page.evaluate(() => navigator.clipboard.readText())), 'copies after an explicit review');
+});
+
+await scenario('B09 observation times', '#/b/femoral', async (page, ok) => {
+    await page.fill('#f-when', '2026-03-29T00:55');
+    ok(/5 minutes \(02:00\)/.test(await noteOf(page)), 'due time allows for the clocks going forward');
+    await page.click('label[for="f-obs-m5"]');
+    await page.fill('#f-when', '2026-03-28T10:00');
+    ok(await page.isVisible('#obsPrompt') && /confirm the ticked observations/.test(await noteOf(page)), 'asks about ticks after a time change');
+    await page.click('#obsClear');
+    ok(!(await page.isChecked('#f-obs-m5')) && !(await page.isVisible('#obsPrompt')), 'ticks can be cleared');
+});
+
+await scenario('B10 pain score', '#/b/femoral', async (page, ok) => {
+    await page.fill('#f-painBefore', '11');
+    ok(await page.isVisible('#f-painBefore-error') && /pain score before \(the entry/.test(await noteOf(page)), 'invalid score flagged on screen and in the note');
+    await page.fill('#f-painBefore', '10');
+    ok(!(await page.isVisible('#f-painBefore-error')) && /before block: 10\/10/.test(await noteOf(page)), 'ten accepted');
+});
+
+await scenario('B11 server error', '', async (page, ok) => {
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await page.waitForSelector('.block-card');
+    failing = '/js/app.js';
+    await page.reload();
+    await page.waitForTimeout(500);
+    ok(await page.locator('.block-card').count() === 6, 'cached app opens when the server answers 503');
+}, { serviceWorkers: 'allow' });
+failing = '';
+
+await scenario('B12 radio groups', '#/b/femoral', async (page, ok) => {
+    ok(await page.$$eval('[role="radiogroup"]', (g) => g.length > 0 && g.every((x) => x.getAttribute('aria-label'))), 'every group is named');
+    ok(await page.getByRole('radiogroup', { name: 'Patient refusal (absolute)' }).count() === 1, 'contraindication is the group name');
+    await page.focus('[data-field="contra-0"] [role="radio"]');
+    await page.keyboard.press('ArrowRight');
+    ok(await checkedIn(page, 'contra-0') === 'Present' && await page.evaluate(() => document.activeElement.textContent) === 'Present', 'arrow key moves and selects');
+    ok(await page.$$eval('[data-field="contra-0"] [role="radio"]', (r) => r.filter((x) => x.tabIndex === 0).length) === 1, 'one tab stop per group');
+});
+
+await scenario('B13 slider focus', '#/b/femoral/learn', async (page, ok) => {
+    await page.focus('.seg');
+    await page.keyboard.press('Tab');
+    ok(await page.evaluate(() => document.activeElement.className) === 'us-range' && await page.$eval('.us-wrap', (w) => getComputedStyle(w).outlineStyle) === 'solid', 'keyboard focus is visible');
+});
+
 await browser.close();
 server.close();
 console.log(failures ? `${failures} check(s) failed` : 'All e2e checks passed');

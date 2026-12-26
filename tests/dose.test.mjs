@@ -61,3 +61,43 @@ test('lipid emulsion doses for 70 kg match the QRH worked example', () => {
     assert.equal(l.infusionMlPerHour, 1050);
     assert.equal(l.maxCumulativeMl, 840);
 });
+
+test('B01: a volume or weight that is not a number is never repaired, and withholds the total', () => {
+    for (const bad of ['3..0', '3.0.1', '30ml', '1e3', '-5', '3 0']) {
+        const r = doseCheck('45', [{ drug: 'levo025', ml: bad }, { drug: 'lido1', ml: '5' }]);
+        assert.equal(r.totalPercent, null, bad);
+        assert.equal(r.tone, 'neutral', bad);
+        assert.equal(r.invalid, true, bad);
+    }
+    assert.equal(doseCheck('4..5', [{ drug: 'lido1', ml: '5' }]).totalPercent, null);
+});
+
+test('B01: decimal commas and points are both read', () => {
+    assert.equal(doseCheck('45,5', [{ drug: 'levo025', ml: '30,5' }]).lines[0].mg, 76.25);
+    assert.equal(doseCheck('45.5', [{ drug: 'levo025', ml: '30.5' }]).lines[0].mg, 76.25);
+});
+
+test('B02: just under, at and just over the maximum are told apart', () => {
+    const at75 = (ml) => doseCheck(75, [{ drug: 'bupi05', ml }]);
+    assert.deepEqual([at75(29.9).tone, at75(29.9).over, at75(29.9).totalPercent], ['amber', false, 99.7]);
+    assert.deepEqual([at75(30).tone, at75(30).over, at75(30).atLimit, at75(30).totalPercent], ['amber', false, true, 100]);
+    assert.deepEqual([at75(30.1).tone, at75(30.1).over, at75(30.1).totalPercent], ['red', true, 100.3]);
+    assert.ok(at75(30.001).totalPercent > 100);
+});
+
+test('B02: a displayed maximum volume or dose never exceeds the calculated maximum', () => {
+    const rules = { levo025: [2, 150, 2.5], levo05: [2, 150, 5], bupi025: [2, 150, 2.5], bupi05: [2, 150, 5], lido1: [3, 200, 10], lido2: [3, 200, 20] };
+    for (const [drug, [perKg, cap, mgPerMl]] of Object.entries(rules)) {
+        for (let tenths = 350; tenths <= 1500; tenths++) {
+            const exact = Math.min((perKg * tenths) / 10, cap);
+            const m = maxDose(drug, tenths / 10);
+            assert.ok(m.mg <= exact + 1e-6 && m.ml * mgPerMl <= exact + 1e-6, `${drug} ${tenths / 10} kg`);
+        }
+    }
+    assert.equal(maxDose('bupi025', 50.2).ml, 40.1);
+});
+
+test('B02: the lipid emulsion ceiling is rounded down', () => {
+    assert.equal(lipidDoses(53.3).maxCumulativeMl, 639);
+    assert.equal(lipidDoses(70).maxCumulativeMl, 840);
+});
