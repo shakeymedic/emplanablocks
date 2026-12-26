@@ -564,7 +564,7 @@ function doseStep(block, proto, s) {
     const wrap = el('div', {});
     const weight = numberInput('f-weight', d.weight);
     const height = numberInput('f-height', d.height);
-    const sex = el('select', { id: 'f-sex' }, el('option', { value: 'M', text: 'Male' }), el('option', { value: 'F', text: 'Female', selected: d.sex === 'F' }));
+    const sex = el('select', { id: 'f-sex' }, el('option', { value: '', text: 'Choose' }), el('option', { value: 'M', text: 'Male', selected: d.sex === 'M' }), el('option', { value: 'F', text: 'Female', selected: d.sex === 'F' }));
     const est = el('input', { type: 'checkbox', id: 'f-weightEst', checked: !!d.weightEstimated });
     const drug = drugSelect('f-drug', BLOCK_DRUGS, d.drug);
     const ml = numberInput('f-ml', d.ml);
@@ -926,7 +926,7 @@ function renderLearn(block) {
 function renderSafety() {
     const weight = numberInput('c-weight', '');
     const height = numberInput('c-height', '');
-    const sex = el('select', { id: 'c-sex' }, el('option', { value: 'M', text: 'Male' }), el('option', { value: 'F', text: 'Female' }));
+    const sex = el('select', { id: 'c-sex' }, el('option', { value: '', text: 'Choose' }), el('option', { value: 'M', text: 'Male' }), el('option', { value: 'F', text: 'Female' }));
     const out = el('div', { id: 'calcOut', 'aria-live': 'polite' });
     const calc = () => {
         const w = parseAmount(weight.value).value;

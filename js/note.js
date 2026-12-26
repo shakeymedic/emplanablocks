@@ -165,7 +165,7 @@ function doseLines(protocol, section, state, missing) {
     const reduced = dw.kg !== null && dw.kg < dw.actual;
     if (w > 0) {
         out.push(`- Weight: ${w} kg${d.weightEstimated ? ' (estimated)' : ''}`);
-        if (dw.problem) out.push(`- Dosing weight: not calculated (${dw.problem === 'number' ? 'the height entered is not a valid number' : `the ideal body weight formula does not cover a height of ${parseAmount(d.height).value} cm`}). Doses were not checked against a maximum`);
+        if (dw.problem) out.push(`- Dosing weight: not calculated (${dw.problem === 'number' ? 'the height entered is not a valid number' : dw.problem === 'sex' ? 'a height was entered but no sex was chosen' : `the ideal body weight formula does not cover a height of ${parseAmount(d.height).value} cm`}). Doses were not checked against a maximum`);
         else if (dw.ideal) out.push(`- Dosing weight: ${dw.kg} kg (the lower of actual ${dw.actual} kg and ideal ${dw.ideal} kg; ideal is for height ${parseAmount(d.height).value} cm, ${d.sex === 'F' ? 'female' : 'male'})`);
         else out.push(`- Dosing weight: ${dw.kg} kg (actual weight; no height entered)`);
     }

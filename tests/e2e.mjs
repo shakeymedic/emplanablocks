@@ -357,6 +357,7 @@ await scenario('Dosing weight on the Dose step', '#/b/femoral', async (page, ok)
     await page.fill('#f-ml', '45');
     ok(/Dosing weight 80 kg \(actual weight/.test(await result()) && /75% of the calculated/.test(await result()), 'actual weight when no height is given');
     await page.fill('#f-height', '160');
+    ok((await result()).includes('choose the sex for ideal body weight') && !/% of the calculated/.test(await result()), 'sex starts blank: no maximum until it is chosen');
     await page.selectOption('#f-sex', 'F');
     ok(/Dosing weight 52.4 kg \(the lower of actual 80 kg and ideal 52.4 kg\)/.test(await result()), 'says which weight was used');
     ok(/for a dosing weight of 52.4 kg: 104.8 mg = 41.9 ml/.test(await result()) && /107% of the calculated/.test(await result()), 'maximum and total use it');

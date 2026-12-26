@@ -63,8 +63,9 @@ export function dosingWeight(weight, height, sex) {
     const w = parseAmount(weight).value;
     const h = parseAmount(height);
     const actual = w > 0 ? w : null;
-    const ideal = h.blank || h.invalid ? null : idealBodyWeight(sex, h.value);
-    const problem = h.invalid ? 'number' : !h.blank && !ideal ? 'range' : '';
+    const ideal = h.blank || h.invalid || (sex !== 'M' && sex !== 'F') ? null : idealBodyWeight(sex, h.value);
+    const noSex = sex !== 'M' && sex !== 'F';
+    const problem = h.invalid ? 'number' : !h.blank && noSex ? 'sex' : !h.blank && !ideal ? 'range' : '';
     const kg = !actual || problem ? null : ideal ? Math.min(actual, ideal) : actual;
     return { actual, ideal, kg, problem };
 }
@@ -72,6 +73,7 @@ export function dosingWeight(weight, height, sex) {
 // Shown in place of the maximum doses when the height cannot be used.
 export const HEIGHT_PROBLEMS = {
     number: 'No maximum doses shown: the height is not a valid number. Correct it or clear it.',
+    sex: 'No maximum doses shown: choose the sex for ideal body weight, or clear the height to use actual weight.',
     range: 'No maximum doses shown: the ideal body weight formula used here does not cover this height (152.4 to 250 cm only). In obesity, work from lean body weight and get senior or pharmacy advice. If the patient is not obese, clear the height to use actual weight.'
 };
 

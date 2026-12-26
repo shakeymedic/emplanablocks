@@ -118,3 +118,10 @@ test('dosing weight never falls back to actual weight when the height cannot be 
     for (const p of ['number', 'range']) assert.match(HEIGHT_PROBLEMS[p], /^No maximum doses shown/);
     for (const noWeight of ['', '0', '8o']) assert.equal(dosingWeight(noWeight, '160', 'F').kg, null, noWeight);
 });
+
+test('dosing weight: no maximum when a height is given but no sex is chosen', () => {
+    for (const sex of [undefined, '', 'X']) assert.deepEqual(dosingWeight('80', '160', sex), { actual: 80, ideal: null, kg: null, problem: 'sex' }, String(sex));
+    assert.equal(dosingWeight('80', '', '').kg, 80, 'no height: actual weight, sex not needed');
+    assert.equal(dosingWeight('80', '16o', '').problem, 'number');
+    assert.match(HEIGHT_PROBLEMS.sex, /^No maximum doses shown: choose the sex/);
+});
