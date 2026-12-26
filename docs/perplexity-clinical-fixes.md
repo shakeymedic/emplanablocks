@@ -52,7 +52,7 @@ Findings come from `docs/perplexity-review-astra.md`. Only those marked CONFIRME
 | Volume hint | Enter the volumes actually given. | Enter the volumes actually given (the total for both sides if bilateral). |
 | Copied note | Total local anaesthetic: 54% of the calculated maximum for this weight | This block and skin only: 54% of the calculated maximum for this weight. Other local anaesthetic in the last 4 hours is not included |
 
-- **Sources:** [Bupivacaine 2.5 mg/ml SmPC, sections 4.2 and 4.5](https://www.medicines.org.uk/emc/product/11611/smpc) for the four-hour limit and additive toxicity. [RCEMLearning serratus anterior block, Pitfalls and Pearls](https://www.rcemlearning.co.uk/reference/ultrasound-guided-serratus-anterior-plane-block/) for counting chest drain doses.
+- **Sources:** [Bupivacaine 2.5 mg/ml SmPC (emc 38243), section 4.2](https://www.medicines.org.uk/emc/medicine/38243/spc) for the four-hour limit ("2mg/kg should not be exceeded in any four-hour period"). [Bupivacaine 2.5 mg/ml SmPC (emc 11611), section 4.5](https://www.medicines.org.uk/emc/product/11611/smpc) for additive toxicity. [RCEMLearning serratus anterior block, Pitfalls and Pearls](https://www.rcemlearning.co.uk/reference/ultrasound-guided-serratus-anterior-plane-block/) for counting chest drain doses.
 - **How sure:** high. The four-hour figure is from the bupivacaine SmPC; the app applies it to every drug as a prompt.
 
 ### C04. Adult limits not labelled as adult: changed
@@ -203,7 +203,7 @@ These replace decisions 1 to 4 under "Please decide first". No dose, threshold o
 - **On screen:** for example "Dosing weight 52.4 kg (the lower of actual 80 kg and ideal 52.4 kg)". The warning that the maximum will be too high in obesity now appears only when no height was entered.
 - **In the note:** a "Dosing weight" line follows the weight, with the height and sex used.
 - **Safety tab:** a height of 0 used to be ignored, so maximum doses were shown for actual weight. It now counts as outside the range.
-- **Sex starts as Male,** as on the Safety tab. If it is not changed for a woman, ideal body weight is 4.5 kg too high. The note shows the sex used so this can be spotted.
+- **Sex starts blank** (changed later the same day). If a height is entered and no sex is chosen, no maximum is shown until the sex is chosen or the height is cleared. The note shows the sex used.
 - **Unchanged:** lipid emulsion doses use actual weight. The advice to use lean body weight in obesity stays; ideal body weight is not the same measure.
 
 ### Consent conflict (C06): now flagged in the note
@@ -222,3 +222,11 @@ These replace decisions 1 to 4 under "Please decide first". No dose, threshold o
 - **Unit tests:** 51 of 51 passed, including seven new ones in `tests/dose.test.mjs` and `tests/clinical.test.mjs`.
 - **Browser tests:** 186 of 186 passed, twice in a row, including three new scenarios.
 - **Two older browser checks were unreliable (B05 and B07).** They failed before these changes too. The tests did not wait for the page to change, or clicked in a background tab. Only the tests were changed; what they check is the same.
+
+## Source check by Claude (26 Dec 2026, before release)
+
+Every source cited above was opened and read again before publishing (RCEM guideline and RCoA GPAS Chapter 8 through Chrome). Every change C01 to C04 and C06 to C12 matches its source. Nothing was dropped.
+
+- **One source link was wrong (C03).** The bupivacaine SmPC first cited (emc 11611) does not state the four-hour limit. Another bupivacaine 2.5 mg/ml SmPC (emc 38243, section 4.2) does: "A maximum dose of 2mg/kg should not be exceeded in any four-hour period." The link above is corrected. The app wording is unchanged.
+- **Confirmed:** levobupivacaine 150 mg single dose, reduced doses in debilitated, elderly or acutely ill patients, contraindicated in cardiogenic or hypovolaemic shock, rare arrest without CNS signs (SmPC); 2 mg/kg, lower doses at low weight, aspiration every 5 ml, co-operation as a contraindication, local decision on anticoagulants, recommendations 4, 5 and 8 (RCEM, pp. 2, 5, 6, 8, 10); lean body weight in obesity (Association of Anaesthetists 2015); NICE NG38 1.1.11; GPAS 4.7, 4.15, 6.3, 8.7, 8.26, 8.28, 8.29; lipid regime, hyperventilation for acidosis, prolonged resuscitation and ECPR (RCUK 2025); QRH 3-10 v2; RCoA leaflet 2026 red flags; compartment syndrome guideline 2021; RA-UK needling tips; NHS Scotland protocol steps 13 and 14; RCEMLearning lists.
+- **Version:** raised to 2.2.0 for release.
