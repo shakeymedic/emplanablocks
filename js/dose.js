@@ -19,14 +19,35 @@ export const BLOCK_DRUGS = ['levo025', 'levo05', 'bupi025', 'bupi05'];
 export const SKIN_DRUGS = ['lido1', 'lido2'];
 
 const round1 = (n) => Math.round(n * 10) / 10;
+const round2 = (n) => Math.round(n * 100) / 100;
+const EPS = 1e-9; // tolerance for floating point only, not a clinical margin
+// Maximum figures are rounded down, so a displayed maximum never exceeds the calculated one.
+const floor1 = (n) => Math.floor(n * 10 + 1e-6) / 10;
+
+// Reads a typed number: digits with at most one decimal point or comma. Anything else is invalid,
+// never repaired, so a typing error cannot turn into a different dose.
+export function parseAmount(input) {
+    const s = String(input ?? '').trim();
+    if (!s) return { blank: true, invalid: false, value: NaN };
+    if (!/^(?:\d+[.,]?\d*|[.,]\d+)$/.test(s)) return { blank: false, invalid: true, value: NaN };
+    return { blank: false, invalid: false, value: Number(s.replace(',', '.')) };
+}
+
+const exactMaxMg = (d, weightKg) => Math.min(d.maxMgKg * weightKg, d.capMg);
+
+// Whole percent, except next to 100%, where rounding would hide which side of the maximum it is.
+function percentOf(fraction) {
+    const whole = Math.round(fraction * 100);
+    if (whole !== 100 || Math.abs(fraction - 1) <= EPS) return whole;
+    return fraction > 1 ? Math.max(100.1, round1(fraction * 100)) : Math.min(99.9, round1(fraction * 100));
+}
 
 // Maximum dose in mg and ml for one drug at a given weight.
 export function maxDose(drugKey, weightKg) {
     const d = DRUGS[drugKey];
     if (!d || !(weightKg > 0)) return null;
-    const byWeight = d.maxMgKg * weightKg;
-    const mg = Math.min(byWeight, d.capMg);
-    return { mg: round1(mg), ml: round1(mg / d.mgPerMl), capped: byWeight > d.capMg };
+    const mg = exactMaxMg(d, weightKg);
+    return { mg: floor1(mg), ml: floor1(mg / d.mgPerMl), capped: d.maxMgKg * weightKg > d.capMg };
 }
 
 // Devine ideal body weight. Height in cm. Returns null if height is missing or too short.
@@ -35,29 +56,58 @@ export function idealBodyWeight(sex, heightCm) {
     return round1((sex === 'F' ? 45.5 : 50) + 0.91 * (heightCm - 152.4));
 }
 
+// The weight that maximum doses are worked out from, used by both calculators: the lower of actual and
+// ideal body weight, or actual weight when no height is given. When a height is given but cannot be
+// used, `kg` is null and `problem` says why: it never falls back to actual weight.
+export function dosingWeight(weight, height, sex) {
+    const w = parseAmount(weight).value;
+    const h = parseAmount(height);
+    const actual = w > 0 ? w : null;
+    const ideal = h.blank || h.invalid || (sex !== 'M' && sex !== 'F') ? null : idealBodyWeight(sex, h.value);
+    const noSex = sex !== 'M' && sex !== 'F';
+    const problem = h.invalid ? 'number' : !h.blank && noSex ? 'sex' : !h.blank && !ideal ? 'range' : '';
+    const kg = !actual || problem ? null : ideal ? Math.min(actual, ideal) : actual;
+    return { actual, ideal, kg, problem };
+}
+
+// Shown in place of the maximum doses when the height cannot be used.
+export const HEIGHT_PROBLEMS = {
+    number: 'No maximum doses shown: the height is not a valid number. Correct it or clear it.',
+    sex: 'No maximum doses shown: choose the sex for ideal body weight, or clear the height to use actual weight.',
+    range: 'No maximum doses shown: the ideal body weight formula used here does not cover this height (152.4 to 250 cm only). In obesity, work from lean body weight and get senior or pharmacy advice. If the patient is not obese, clear the height to use actual weight.'
+};
+
 // Adds up a list of { drug, ml } entries and compares with the maximum for this weight.
-export function doseCheck(weightKg, entries) {
+// If the weight or any volume is not a valid number, `invalid` is true and no total is given.
+export function doseCheck(weight, entries) {
+    const w = parseAmount(weight);
+    const weightKg = w.value;
+    let invalid = w.invalid;
     const lines = [];
     let fraction = 0;
     for (const e of entries) {
         const d = DRUGS[e.drug];
-        const ml = Number(e.ml);
+        const amount = parseAmount(e.ml);
+        if (amount.invalid) invalid = true;
+        const ml = amount.value;
         if (!d || !(ml > 0)) continue;
         const mg = ml * d.mgPerMl;
         const max = maxDose(e.drug, weightKg);
-        const share = max ? mg / max.mg : null;
+        const share = max ? mg / exactMaxMg(d, weightKg) : null;
         if (share !== null) fraction += share;
         lines.push({
-            drug: e.drug, label: d.label, ml: round1(ml), mg: round1(mg),
-            mgPerKg: weightKg > 0 ? Math.round((mg / weightKg) * 100) / 100 : null,
+            drug: e.drug, label: d.label, ml, mg: round2(mg),
+            mgPerKg: weightKg > 0 ? round2(mg / weightKg) : null,
             maxMg: max ? max.mg : null,
-            percent: share !== null ? Math.round(share * 100) : null
+            percent: share !== null ? percentOf(share) : null
         });
     }
-    const totalPercent = weightKg > 0 && lines.length ? Math.round(fraction * 100) : null;
+    const totalPercent = !invalid && weightKg > 0 && lines.length ? percentOf(fraction) : null;
+    const over = totalPercent !== null && fraction > 1 + EPS;
+    const atLimit = totalPercent !== null && Math.abs(fraction - 1) <= EPS;
     let tone = 'neutral';
-    if (totalPercent !== null) tone = totalPercent > 100 ? 'red' : totalPercent >= 80 ? 'amber' : 'green';
-    return { lines, totalPercent, tone };
+    if (totalPercent !== null) tone = over ? 'red' : totalPercent >= 80 ? 'amber' : 'green';
+    return { lines, totalPercent, tone, over, atLimit, invalid };
 }
 
 // The Trust table band for a weight, or a gap/none result.
@@ -74,6 +124,6 @@ export function lipidDoses(weightKg) {
         bolusMl: Math.round(1.5 * weightKg),
         infusionMlPerHour: Math.round(15 * weightKg),
         doubledMlPerHour: Math.round(30 * weightKg),
-        maxCumulativeMl: Math.round(12 * weightKg)
+        maxCumulativeMl: Math.floor(12 * weightKg + 1e-6) // a ceiling, so rounded down
     };
 }

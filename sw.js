@@ -1,6 +1,6 @@
 // sw.js - Regional Anaesthesia Guide offline support. Bump SW_VERSION on every release.
 // Only the app's own files are cached. The app never sends or stores patient details.
-const SW_VERSION = 'ra-v2.1.3';
+const SW_VERSION = 'ra-v2.2.0';
 const STATIC_ASSETS = [
     './',
     './index.html',
@@ -55,7 +55,8 @@ self.addEventListener('activate', (event) => {
     );
 });
 
-// Network first (so updates arrive), falling back to the cache when offline or slow.
+// Network first (so updates arrive), falling back to the cache when offline, slow or on a server error (5xx).
+// Other responses, such as a 404 for a page taken down on purpose, are passed through.
 self.addEventListener('fetch', (event) => {
     const req = event.request;
     if (req.method !== 'GET') return;
@@ -71,6 +72,10 @@ self.addEventListener('fetch', (event) => {
                 new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
             ]);
             if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
+            if (res && res.status >= 500) {
+                const cached = await cache.match(req, { ignoreSearch: sameOrigin });
+                if (cached) return cached;
+            }
             return res;
         } catch (e) {
             const cached = await cache.match(req, { ignoreSearch: sameOrigin });

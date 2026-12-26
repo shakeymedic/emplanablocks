@@ -44,7 +44,7 @@ test('the UHB fascia iliaca items match the text of the uploaded document', () =
 test('a blank checklist writes no claims, only "not recorded"', () => {
     const s = { when: '2026-10-27T14:00', answers: {}, lists: {}, dose: { drug: 'bupi025' }, procedure: {}, after: { obs: {} } };
     const { text, missing, empty } = renderNote(fib, uhb, s, { trustName: 'University Hospitals Birmingham' });
-    assert.equal(empty, false); // the still-due observations are listed
+    assert.equal(empty, true); // observation times worked out by the app are not something the user recorded
     assert.ok(!/consent obtained|valid consent: yes/i.test(text));
     assert.ok(!/complications: none/i.test(text));
     assert.ok(missing.includes('After the block: complications'));

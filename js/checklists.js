@@ -11,6 +11,7 @@
 //   choice - pick one of `options`; `details` names options that need a free-text detail
 //   text   - free text (staff names and designations only, never patient details)
 //   paper  - done in person / on the paper form; the app records only that it was done
+//   stop   - a warning shown when its `showIf` applies; nothing to fill in, and never in the note
 
 export const TRUSTS = [
     { id: 'uhb', name: 'University Hospitals Birmingham', short: 'UHB' }
@@ -92,7 +93,8 @@ export const LOCSSIPS = [
                         'High BMI (>40)',
                         'Known clotting disorder, INR >1.5, Platelets <80'
                     ],
-                    footnote: '(Note not absolute contraindication, seek senior input where necessary).'
+                    footnote: '(Note not absolute contraindication, seek senior input where necessary).',
+                    appNote: 'Competent patient refusal, local anaesthetic allergy and infection at the injection site are absolute contraindications: do not proceed.'
                 },
                 items: [
                     {
@@ -147,10 +149,10 @@ export const LOCSSIPS = [
                 sourceHeading: 'STOP BEFORE YOU BLOCK',
                 items: [
                     { id: 'majors', kind: 'check', label: 'Patient moved to majors cubicle' },
-                    { id: 'monitoring', kind: 'check', label: 'Continuous monitoring in place (oxygen sats, BP cuff, 3 lead ECG)' },
+                    { id: 'monitoring', kind: 'check', label: 'Continuous monitoring in place (oxygen sats, BP cuff, 3 lead ECG)', appNote: 'Also confirm that lipid emulsion (Intralipid 20%) and resuscitation equipment are readily available.' },
                     { id: 'ivFluids', kind: 'check', label: 'Intravenous cannula and fluids running' },
                     { id: 'closedSystem', kind: 'check', label: 'All medication drawn up in closed system?' },
-                    { id: 'guidance', kind: 'choice', label: 'Guidance', options: ['Ultrasound guided', 'Landmark guided'], sets: 'guidance', appNote: 'The form has "Ultrasound guided Yes No" and "Landmark guided Yes No".' },
+                    { id: 'guidance', kind: 'choice', label: 'Guidance', options: ['Ultrasound guided', 'Landmark guided'], sets: 'guidance', appNote: 'The form has "Ultrasound guided Yes No" and "Landmark guided Yes No". RCEM prefers ultrasound where training and equipment allow and it does not delay the block.' },
                     {
                         id: 'sideSite', kind: 'check',
                         label: 'Block side and site confirmed by person performing block and assistant',
@@ -217,10 +219,12 @@ export function genericChecklist(block) {
                 title: 'Contraindications',
                 list: {
                     kind: 'present',
-                    items: [...block.contraindications.absolute.map((c) => c + ' (absolute)'), ...block.contraindications.relative.map((c) => c + ' (relative)')]
+                    items: [...block.contraindications.absolute.map((c) => c + ' (absolute)'), ...block.contraindications.relative.map((c) => c + ' (relative)')],
+                    appNote: 'Levobupivacaine is also contraindicated in severe hypotension, such as cardiogenic or hypovolaemic shock.'
                 },
                 items: [
-                    { id: 'discussedWith', kind: 'text', showIf: 'anyContraindication', label: 'Decision to continue discussed with (name and designation)' }
+                    { id: 'stop', kind: 'stop', optional: true, showIf: 'absoluteContraindication', label: 'Absolute contraindication present: do not proceed with the block.' },
+                    { id: 'discussedWith', kind: 'text', showIf: 'relativeContraindication', label: 'Relative contraindication: decision to continue discussed with (name and designation)' }
                 ]
             },
             {
@@ -228,7 +232,7 @@ export function genericChecklist(block) {
                 title: 'Verbal consent',
                 list: {
                     kind: 'discussed',
-                    items: ['Infection', 'Bleeding', 'Nerve injury', 'Local anaesthetic systemic toxicity', 'Block failure']
+                    items: ['Infection', 'Bleeding', 'Nerve injury', 'Local anaesthetic systemic toxicity', 'Block failure', ...(block.region === 'Chest wall' ? ['Pneumothorax (collapsed lung)'] : [])]
                 },
                 items: []
             },
