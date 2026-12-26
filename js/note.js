@@ -26,9 +26,11 @@ export const COMPLICATIONS = [
 
 export const AFTER_INSTRUCTIONS = [
     'Protect the numb limb from heat, pressure and injury. No weight-bearing on a blocked leg.',
-    'Escalate to the ED medical team at once for peri-oral tingling, agitation, twitching, seizures, arrhythmia or an expanding haematoma.',
+    'Monitor closely for at least 1 hour. Escalate to the ED medical team at once for increasing sedation (especially after opioids), peri-oral tingling, agitation, twitching, seizures, arrhythmia or an expanding haematoma.',
     'Give regular analgesia before the block wears off.'
 ];
+const COMPARTMENT_INSTRUCTION = 'If there is a risk of acute compartment syndrome: repeat compartment observations at set times, and escalate at once for pain out of proportion to the injury or a firm, swollen compartment.';
+export const afterInstructions = (block) => (block.id === 'popliteal' ? [...AFTER_INSTRUCTIONS, COMPARTMENT_INSTRUCTION] : AFTER_INSTRUCTIONS);
 
 export const fmtDate = (iso) => {
     if (!iso) return '';
@@ -86,13 +88,19 @@ export const obsNeedConfirming = (state, obs) => !!state.obsTickedFor && timedOb
 
 const answered = (v) => v !== undefined && v !== null && v !== '' && v !== false;
 
-export function anyContraindication(state) {
-    const l = state.lists && state.lists.contra;
-    return !!l && Object.values(l).some((v) => v === 'present');
+// Whether an item with `showIf` applies. Generic list items ending "(absolute)" mean do not proceed, so
+// they show a warning and never ask who agreed to continue.
+export function contraindicationShown(showIf, section, state) {
+    const marks = (state.lists && state.lists[section.id]) || {};
+    const present = section.list.items.filter((_, i) => marks[i] === 'present');
+    const absolute = present.filter((c) => c.endsWith('(absolute)'));
+    if (showIf === 'absoluteContraindication') return absolute.length > 0;
+    if (showIf === 'relativeContraindication') return present.length > absolute.length;
+    return present.length > 0;
 }
 
 export function visibleItems(section, state) {
-    return (section.items || []).filter((it) => !it.showIf || (it.showIf === 'anyContraindication' && anyContraindication(state)));
+    return (section.items || []).filter((it) => !it.showIf || contraindicationShown(it.showIf, section, state));
 }
 
 function itemLine(item, state, key) {
@@ -146,7 +154,7 @@ function doseLines(protocol, section, state, missing) {
     for (const l of check.lines) {
         out.push(`- ${l.label}: ${l.ml} ml (${l.mg} mg${l.mgPerKg !== null ? `, ${l.mgPerKg} mg/kg` : ''})`);
     }
-    if (check.totalPercent !== null && check.lines.length) out.push(`- Total local anaesthetic: ${check.totalPercent}% of the calculated maximum for this weight${check.over ? ' (OVER THE MAXIMUM)' : check.atLimit ? ' (at the maximum)' : ''}`);
+    if (check.totalPercent !== null && check.lines.length) out.push(`- This block and skin only: ${check.totalPercent}% of the calculated maximum for this weight${check.over ? ' (OVER THE MAXIMUM)' : check.atLimit ? ' (at the maximum)' : ''}. Other local anaesthetic in the last 4 hours is not included`);
     if (protocol.doseTable && w > 0) {
         const band = protocol.doseTable.bands.find((b) => b.test(w));
         out.push(`- Trust dose table (${protocol.reference}): ${band ? `${band.label}: ${band.text}` : 'weight not covered by the table'}`);
@@ -183,7 +191,7 @@ function procedureLines(state) {
     return out;
 }
 
-function afterLines(protocol, state) {
+function afterLines(block, protocol, state) {
     const a = state.after || {};
     const out = [];
     if (answered(a.painBefore) && painScoreValid(a.painBefore)) out.push(`- Pain score before block: ${a.painBefore}/10`);
@@ -204,7 +212,7 @@ function afterLines(protocol, state) {
     }
     if (a.instructions) {
         out.push('- Post-procedure instructions given to the nursing team:');
-        AFTER_INSTRUCTIONS.forEach((i) => out.push(`    - ${i}`));
+        afterInstructions(block).forEach((i) => out.push(`    - ${i}`));
     }
     return out;
 }
@@ -248,7 +256,7 @@ export function renderNote(block, protocol, state, opts = {}) {
             body = procedureLines(state);
             procedureGaps(section, state, missing);
         } else if (section.step === 'after') {
-            body = afterLines(protocol, state);
+            body = afterLines(block, protocol, state);
             afterGaps(section, protocol, state, missing);
             if (protocol.observations) recorded -= body.filter((l) => l.startsWith(`- ${protocol.observations.label} still due: `)).length;
         } else {

@@ -16,14 +16,14 @@ test('B01: an invalid volume is listed as a gap and no total is written', () => 
     const s = blank();
     Object.assign(s.dose, { weight: '45', ml: '3..0', skinMl: '5' });
     const { text, missing } = render(s);
-    assert.ok(!/Total local anaesthetic/.test(text));
+    assert.ok(!/of the calculated maximum/.test(text));
     assert.ok(missing.includes('Dose: block volume (the entry is not a valid number)'));
 });
 
 test('B02: the note says when the total is over, or exactly at, the maximum', () => {
     const s = blank();
     Object.assign(s.dose, { drug: 'bupi05', weight: '75', ml: '30.1' });
-    assert.match(render(s).text, /30\.1 ml \(150\.5 mg.*\n- Total local anaesthetic: 100\.3% .*OVER THE MAXIMUM/);
+    assert.match(render(s).text, /30\.1 ml \(150\.5 mg.*\n- This block and skin only: 100\.3% .*OVER THE MAXIMUM/);
     s.dose.ml = '30';
     assert.match(render(s).text, /100% of the calculated maximum for this weight \(at the maximum\)/);
 });

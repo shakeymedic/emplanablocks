@@ -2,7 +2,7 @@
 import { BLOCKS, REGIONS, blockById } from './blocks.js';
 import { TRUSTS, locssipFor, genericChecklist, trustById, isPastReview } from './checklists.js';
 import { DRUGS, BLOCK_DRUGS, SKIN_DRUGS, maxDose, doseCheck, trustBand, idealBodyWeight, lipidDoses, parseAmount } from './dose.js';
-import { renderNote, noteIdentifiers, anyContraindication, addMinutes, localIso, fmtDate, clearSideChecks, markUnansweredAbsent, painScoreValid, changeWhen, obsNeedConfirming, timedObsTicked, PROCEDURE_OPTIONS, COLD_OPTIONS, COMPLICATIONS, AFTER_INSTRUCTIONS } from './note.js';
+import { renderNote, noteIdentifiers, contraindicationShown, addMinutes, localIso, fmtDate, clearSideChecks, markUnansweredAbsent, painScoreValid, changeWhen, obsNeedConfirming, timedObsTicked, PROCEDURE_OPTIONS, COLD_OPTIONS, COMPLICATIONS, afterInstructions } from './note.js';
 import { sonoSVG, sonoNote } from './sonoanatomy.js';
 import { mediaFor } from './learnmedia.js';
 import { bodyMapSVG } from './bodymap.js';
@@ -150,7 +150,7 @@ function renderHome() {
                     el('ul', { class: 'block-grid' }, BLOCKS.filter((b) => b.region === r).map(blockCard)))))),
         quickRef(),
         el('p', { class: 'dose-strip' }, icon('shield-alert', 16),
-            el('span', {}, el('strong', { text: 'Maximum doses: ' }), 'bupivacaine and levobupivacaine 2 mg/kg (150 mg cap); lidocaine 3 mg/kg plain (200 mg cap), 7 mg/kg with adrenaline (500 mg cap). Doses of different local anaesthetics add together.')));
+            el('span', {}, el('strong', { text: 'Maximum doses (adults, single dose): ' }), 'bupivacaine and levobupivacaine 2 mg/kg (150 mg cap); lidocaine 3 mg/kg plain (200 mg cap), 7 mg/kg with adrenaline (500 mg cap). Doses of different local anaesthetics add together. For children, use the BNFc.')));
 
     const maps = document.getElementById('maps');
     const nameOf = (id) => blockById(id).name;
@@ -451,6 +451,9 @@ function checkTile(id, label, checked, onChange, extraClass = '') {
     return el('label', { class: 'option check ' + extraClass, for: id }, input, el('span', { class: 'tick' }, icon('check', 14)), el('span', { text: label }));
 }
 
+// Shown with both dose calculators.
+const DOSE_SCOPE = 'Adults only: for children under 16, use the BNFc and your Trust’s paediatric guideline. These are upper limits for the average adult: reduce the dose in frail, elderly or acutely unwell patients. In obesity, use lean body weight, not actual weight.';
+
 function appNote(text) {
     return text ? el('p', { class: 'app-note' }, el('strong', { text: 'App note: ' }), text) : null;
 }
@@ -464,6 +467,8 @@ function itemField(sec, item, s) {
     if (item.kind === 'check') {
         wrap.append(el('div', { class: 'options' }, checkTile(domId, item.label, !!s.answers[key], (v) => { s.answers[key] = v; })));
         if (item.hint) wrap.append(el('span', { class: 'hint after', text: item.hint }));
+    } else if (item.kind === 'stop') {
+        wrap.append(callout('red', 'triangle-alert', el('strong', { text: item.label })));
     } else if (item.kind === 'paper') {
         wrap.append(el('div', { class: 'options' }, checkTile(domId, item.label, !!s.answers[key], (v) => { s.answers[key] = v; }, 'paper')));
     } else if (item.kind === 'text') {
@@ -506,7 +511,7 @@ function itemField(sec, item, s) {
 }
 
 function listField(sec, s) {
-    const { kind, items, footnote, spellingNote } = sec.list;
+    const { kind, items, footnote, spellingNote, appNote: listNote } = sec.list;
     s.lists[sec.id] = s.lists[sec.id] || {};
     const marks = s.lists[sec.id];
     const wrap = el('div', { class: 'field-wrap' });
@@ -541,6 +546,7 @@ function listField(sec, s) {
     }
     if (footnote) wrap.append(el('p', { class: 'hint after', text: footnote }));
     if (spellingNote) wrap.append(appNote(spellingNote));
+    if (listNote) wrap.append(appNote(listNote));
     return wrap;
 }
 
@@ -572,6 +578,7 @@ function doseStep(block, proto, s) {
     skinMl.addEventListener('input', () => { d.skinMl = skinMl.value; refreshDose(block, proto, s); });
 
     wrap.append(
+        el('div', { class: 'field-wrap' }, appNote(DOSE_SCOPE)),
         el('div', { class: 'row wrap' },
             el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-weight', text: 'Weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' })), fieldError('f-weight')),
             el('label', { class: 'flag inline' }, est, el('span', { text: 'Estimated weight' }))),
@@ -582,7 +589,7 @@ function doseStep(block, proto, s) {
         el('div', { class: 'row wrap' },
             el('div', { class: 'grow field' }, el('label', { class: 'label', for: 'f-skinDrug', text: 'Skin local anaesthetic' }), skin),
             el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-skinMl', text: 'Volume given' }), el('div', { class: 'input-unit number' }, skinMl, el('span', { class: 'unit', text: 'ml' })), fieldError('f-skinMl'))),
-        el('p', { class: 'hint', text: 'Enter the volumes actually given. Leave the skin volume empty if it was not used. If no block drug was injected, enter 0.' }),
+        el('p', { class: 'hint', text: 'Enter the volumes actually given (the total for both sides if bilateral). Leave the skin volume empty if it was not used. If no block drug was injected, enter 0.' }),
         result,
         teach('Teach me: why doses add up',
             el('p', { text: 'Local anaesthetics have additive toxicity. If you give lidocaine for the skin and bupivacaine for the block, each uses up part of the patient’s safe total. The app shows each drug as a share of its own maximum and adds them together.' }),
@@ -616,15 +623,12 @@ function refreshDose(block, proto, s) {
                 drug.value = tbl.drugKey; d.drug = tbl.drugKey;
                 s.touched = true; refreshDose(block, proto, s); update(block);
             });
-            parts.push(el('div', { class: 'row wrap' }, el('span', { text: `Trust table for ${w} kg: ${band.band.text}` }), use));
+            const over = doseCheck(w, [{ drug: tbl.drugKey, ml: band.band.volume }]).over;
+            const cap = maxDose(tbl.drugKey, w);
+            parts.push(el('div', { class: 'row wrap' }, el('span', { text: `Trust table for ${w} kg: ${band.band.text}` }), over ? null : use));
+            if (over) parts.push(callout('amber', 'triangle-alert', `App check: ${band.band.volume} ml is over the ${DRUGS[tbl.drugKey].maxMgKg} mg/kg maximum for ${w} kg (${cap.mg} mg = ${cap.ml} ml). Do not give the full table volume.`));
         }
-        const skinBtn = el('button', { type: 'button', class: 'link-btn', text: `Equipment list includes ${tbl.skinDrug.volume} ml ${tbl.skinDrug.label}: use it` });
-        skinBtn.addEventListener('click', () => {
-            d.skinDrug = tbl.skinDrug.key; d.skinMl = String(tbl.skinDrug.volume);
-            document.getElementById('f-skinDrug').value = d.skinDrug; document.getElementById('f-skinMl').value = d.skinMl;
-            s.touched = true; refreshDose(block, proto, s); update(block);
-        });
-        parts.push(skinBtn);
+        parts.push(el('p', { class: 'hint', text: `Equipment list includes ${tbl.skinDrug.volume} ml ${tbl.skinDrug.label}. Enter only the volume injected.` }));
         trustBox.append(el('div', { class: 'trust-dose' }, ...parts));
     }
 
@@ -639,9 +643,10 @@ function refreshDose(block, proto, s) {
         el('p', { text: `Maximum ${DRUGS[d.drug].label} for ${w} kg: ${mx.mg} mg = ${mx.ml} ml${mx.capped ? ' (150 mg cap applies)' : ''}, if nothing else is given.` }),
         rows.length ? el('ul', { class: 'bullets' }, rows) : null,
         chk.invalid ? el('p', {}, el('strong', { text: 'No total shown: ' }), 'one of the volumes is not a valid number. Correct it first.') : null,
-        chk.totalPercent !== null && rows.length ? el('p', {}, el('strong', { text: `Total: ${chk.totalPercent}% of the calculated maximum.` }),
+        chk.totalPercent !== null && rows.length ? el('p', {}, el('strong', { text: `This block and skin: ${chk.totalPercent}% of the calculated maximum.` }),
             chk.tone === 'red' ? ' This is over the maximum. Stop and recheck before giving any more.' : chk.atLimit ? ' This is at the maximum.' : chk.tone === 'amber' ? ' Close to the maximum.' : '') : null,
-        el('p', { class: 'muted small', text: 'Based on actual body weight, plain solutions: bupivacaine and levobupivacaine 2 mg/kg (150 mg cap), lidocaine 3 mg/kg (200 mg cap). Follow your Trust’s guidance where it differs.' })));
+        rows.length ? el('p', { text: 'Not included: any other local anaesthetic given in the last 4 hours (other blocks, wounds, chest drain). It counts towards the same maximum.' }) : null,
+        el('p', { class: 'muted small', text: 'Based on the weight entered, so the maximum shown will be too high in obesity if that is actual body weight. Plain solutions: bupivacaine and levobupivacaine 2 mg/kg (150 mg cap), lidocaine 3 mg/kg (200 mg cap). Follow your Trust’s guidance where it differs.' })));
 }
 
 // ---------- Procedure step ----------
@@ -722,7 +727,7 @@ function afterStep(block, proto, s) {
             obs.heading ? el('p', { class: 'source' }, icon('shield-check', 14), `From ${proto.reference}: ${obs.heading}. The form asks for each set to be completed and signed.`) : null,
             el('p', { class: 'hint', text: 'Due times are worked out from the time of the block. Unticked ones appear in the note as still due.' }),
             obsList),
-        el('div', { class: 'field-wrap' }, el('div', { class: 'options' }, instr), bullets(AFTER_INSTRUCTIONS),
+        el('div', { class: 'field-wrap' }, el('div', { class: 'options' }, instr), bullets(afterInstructions(block)),
             appNote('These instructions are from the app, not the LocSSIP. The LocSSIP asks for post-procedure instructions to be in the note.')),
         teach('Teach me: if the block is not working',
             el('p', {}, el('strong', { text: 'Expected effect: ' }), block.effects.join('; ') + '.'),
@@ -735,8 +740,8 @@ function update(block) {
     const s = sessionFor(block);
     const t = trustById(trustId());
     // Conditional items
-    const anyC = anyContraindication(s);
-    document.querySelectorAll('[data-show-if="anyContraindication"]').forEach((w) => { w.hidden = !anyC; });
+    const contra = proto.sections.find((sec) => sec.id === 'contra');
+    document.querySelectorAll('[data-show-if]').forEach((w) => { w.hidden = !contraindicationShown(w.dataset.showIf, contra, s); });
     if (redrawObs) redrawObs();
 
     const { text, missing, empty } = renderNote(block, proto, s, { trustName: t ? t.name : '' });
@@ -920,6 +925,7 @@ function renderSafety() {
         out.replaceChildren();
         if (!(w > 0)) { out.append(el('p', { class: 'hint', text: 'Enter a weight.' })); return; }
         const ibw = idealBodyWeight(sex.value, h);
+        const noIbw = h > 0 && !ibw; // never fall back to actual weight when a height was given
         const dw = ibw ? Math.min(w, ibw) : w;
         const rows = ['levo025', 'levo05', 'bupi025', 'bupi05', 'lido1', 'lido2'].map((k) => {
             const m = maxDose(k, dw);
@@ -927,14 +933,15 @@ function renderSafety() {
         });
         const lip = lipidDoses(w);
         out.append(
-            el('p', { text: badHeight ? 'No maximum doses shown: the height is not a valid number. Correct it or clear it.' : ibw ? `Ideal body weight ${ibw} kg. Dosing weight used: ${dw} kg (the lower of actual and ideal).` : `Dosing weight used: ${dw} kg (actual weight; add a height to compare with ideal body weight).` }),
-            badHeight ? '' : el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Drug (plain)' }), el('th', { text: 'Maximum' }), el('th', { text: 'Volume' }))), el('tbody', {}, rows))),
+            el('p', { text: badHeight ? 'No maximum doses shown: the height is not a valid number. Correct it or clear it.' : noIbw ? 'No maximum doses shown: the ideal body weight formula used here does not cover this height (152.4 to 250 cm only). In obesity, work from lean body weight and get senior or pharmacy advice. If the patient is not obese, clear the height to use actual weight.' : ibw ? `Ideal body weight ${ibw} kg. Dosing weight used: ${dw} kg (the lower of actual and ideal).` : `Dosing weight used: ${dw} kg (actual weight; add a height to compare with ideal body weight).` }),
+            badHeight || noIbw ? '' : el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Drug (plain)' }), el('th', { text: 'Maximum' }), el('th', { text: 'Volume' }))), el('tbody', {}, rows))),
             el('p', { class: 'hint', text: 'Each maximum assumes no other local anaesthetic is given. Doses of different drugs add together.' }),
             el('div', { class: 'computed-value', 'data-tone': 'red' },
                 el('p', { class: 'calc-title' }, icon('circle-alert', 16), `Lipid emulsion 20% for ${w} kg (actual weight)`),
                 bullets([`Bolus ${lip.bolusMl} ml (1.5 ml/kg) over 2 to 3 minutes`, `Then infusion ${lip.infusionMlPerHour} ml/h (15 ml/kg/h)`,
-                    `At 5 and 10 minutes, if not stable: repeat the bolus (up to two more), and the rate can be doubled to ${lip.doubledMlPerHour} ml/h (30 ml/kg/h) at any time after 5 minutes`,
-                    `Do not exceed ${lip.maxCumulativeMl} ml in total (12 ml/kg)`])));
+                    `Cardiac arrest with no ROSC at 5 minutes: double the infusion to ${lip.doubledMlPerHour} ml/h (30 ml/kg/h) and repeat the bolus, up to two more, 5 minutes apart, until ROSC`,
+                    `Not in arrest but unstable or deteriorating: repeat the bolus at 5 and 10 minutes, and double the infusion to ${lip.doubledMlPerHour} ml/h at any time after 5 minutes`,
+                    `Continue the infusion until the patient is stable. Do not exceed ${lip.maxCumulativeMl} ml in total (12 ml/kg)`])));
     };
     [weight, height].forEach((i) => i.addEventListener('input', calc));
     sex.addEventListener('change', calc);
@@ -942,7 +949,8 @@ function renderSafety() {
 
     return el('div', { class: 'learn' },
         el('section', { class: 'card' },
-            el('h2', {}, icon('scale', 18), ' Maximum dose calculator'),
+            el('h2', {}, icon('scale', 18), ' Maximum dose calculator (adults)'),
+            el('p', { class: 'hint', text: DOSE_SCOPE }),
             el('div', { class: 'row wrap' },
                 el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-weight', text: 'Actual weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' })), fieldError('c-weight')),
                 el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-height', text: 'Height (optional)' }), el('div', { class: 'input-unit number' }, height, el('span', { class: 'unit', text: 'cm' })), fieldError('c-height')),
@@ -951,12 +959,12 @@ function renderSafety() {
         el('section', { class: 'card last' },
             el('h2', {}, icon('shield-alert', 18), ' Local anaesthetic systemic toxicity (LAST)'),
             el('div', { class: 'learn-grid' },
-                el('div', {}, el('h3', { text: 'Signs' }), bullets(['Peri-oral tingling, metallic taste, tinnitus', 'Agitation, confusion, slurred speech, loss of consciousness', 'Muscle twitching and seizures', 'Early tachycardia and hypertension; later bradycardia, arrhythmia, hypotension and cardiac arrest'])),
-                el('div', {}, el('h3', { text: 'Immediate management' }), bullets(['Stop injecting. Call for help, the arrest trolley and the lipid rescue pack.', 'Airway: 100% oxygen, ventilate, avoid hypercarbia. Confirm IV access.', 'Seizures: small incremental doses of a benzodiazepine.', 'Cardiac arrest: start CPR, give lipid emulsion, use adrenaline 1 microgram/kg or less, avoid vasopressin. Recovery can take over an hour.', 'Lipid emulsion 20%: 1.5 ml/kg over 2 to 3 minutes, then 15 ml/kg/h (see the calculator above).', 'Afterwards: monitor for pancreatitis and report the incident.']))),
-            el('p', { class: 'hint', text: 'Summarised from the Association of Anaesthetists Quick Reference Handbook 3-10 (local anaesthetic toxicity, version 2, June 2023). Use your department’s copy in an emergency.' })),
+                el('div', {}, el('h3', { text: 'Signs' }), bullets(['Peri-oral tingling, metallic taste, tinnitus', 'Agitation, confusion, slurred speech, loss of consciousness', 'Muscle twitching and seizures', 'Early tachycardia and hypertension; later bradycardia, arrhythmia, hypotension and cardiac arrest', 'Onset can be delayed. Rarely, cardiac arrest comes without earlier neurological signs'])),
+                el('div', {}, el('h3', { text: 'Immediate management' }), bullets(['Stop injecting. Call for help, the arrest trolley and the lipid rescue pack.', 'Airway: 100% oxygen, ventilate, avoid hypercarbia. Hyperventilate if there is metabolic acidosis. Confirm IV access.', 'Seizures: small incremental doses of a benzodiazepine.', 'Cardiac arrest: start CPR, give lipid emulsion, use adrenaline 1 microgram/kg or less, avoid vasopressin. Recovery can take over an hour: consider prolonged resuscitation and ECPR.', 'No cardiac arrest: treat hypotension and arrhythmias conventionally, and consider lipid emulsion.', 'Lipid emulsion 20%: 1.5 ml/kg over 2 to 3 minutes, then 15 ml/kg/h (see the calculator above).', 'Afterwards: monitor for pancreatitis and report the incident.']))),
+            el('p', { class: 'hint', text: 'Summarised from the Association of Anaesthetists Quick Reference Handbook 3-10 (local anaesthetic toxicity, version 2, June 2023) and the Resuscitation Council UK 2025 special circumstances guidelines. Use your department’s copy in an emergency.' })),
         el('section', { class: 'card' },
             el('h2', { text: 'Sources for the dose figures' }),
-            bullets(['Bupivacaine: summary of product characteristics (medicines.org.uk): 2 mg/kg in any 4 hours, single doses up to 150 mg.', 'Lidocaine: BNF: 3 mg/kg plain up to 200 mg; with adrenaline 7 mg/kg up to 500 mg.', 'Lipid emulsion: Association of Anaesthetists QRH 3-10, v2, June 2023.'])));
+            bullets(['Bupivacaine: summary of product characteristics (medicines.org.uk): 2 mg/kg in any 4 hours, single doses up to 150 mg.', 'Lidocaine: BNF: 3 mg/kg plain up to 200 mg; with adrenaline 7 mg/kg up to 500 mg.', 'Lipid emulsion: Association of Anaesthetists QRH 3-10, v2, June 2023; Resuscitation Council UK 2025, special circumstances.'])));
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -51,7 +51,7 @@ export const BLOCKS = [
             ],
             [
                 "Injection",
-                "Advance the tip into the fascial plane superficial to the serratus anterior. Aspirate. Inject 20-30ml of local anaesthetic to hydrodissect the plane."
+                "Advance the tip into the fascial plane superficial to the serratus anterior. Aspirate, then slowly inject 20-30ml of local anaesthetic to hydrodissect the plane, aspirating again every 5ml. Stop if there is pain, paraesthesia, high pressure or no visible spread."
             ]
         ],
         "tips": [
@@ -121,7 +121,7 @@ export const BLOCKS = [
             ],
             [
                 "Injection",
-                "Advance until the needle contacts the transverse process. Aspirate. Inject 20-30ml of local anaesthetic deep to the erector spinae fascia to lift the muscle off the bone."
+                "Advance until the needle contacts the transverse process. Aspirate, then slowly inject 20-30ml of local anaesthetic deep to the erector spinae fascia to lift the muscle off the bone, aspirating again every 5ml. Stop if there is pain, paraesthesia, high pressure or no visible spread."
             ]
         ],
         "tips": [
@@ -220,7 +220,7 @@ export const BLOCKS = [
         "position": "Supine",
         "equipment": "High-frequency linear probe. 80mm echogenic needle.",
         "target": "Femoral nerve and lateral femoral cutaneous nerve",
-        "goldenRule": "Volume is key. You need at least 30ml to push the anaesthetic high enough to work effectively.",
+        "goldenRule": "Volume is key, typically 30-40ml of 0.25%, but never exceed 2 mg/kg (maximum 150 mg). Reduce the dose in low-weight patients.",
         "indications": [
             "Neck of femur fractures",
             "Femoral shaft fractures"
@@ -232,7 +232,11 @@ export const BLOCKS = [
                 "LA allergy"
             ],
             "relative": [
-                "Previous femoral bypass grafting"
+                "Previous femoral bypass grafting",
+                "Anticoagulants or coagulopathy: follow local policy",
+                "Unable to co-operate with the procedure",
+                "Known peripheral neuropathy in the affected limb",
+                "Significant swelling around the fracture site"
             ]
         },
         "effects": [
@@ -257,7 +261,7 @@ export const BLOCKS = [
             ],
             [
                 "Injection",
-                "Pierce the fascia iliaca. You may feel two distinct pops. Aspirate. Inject 30-40ml of local anaesthetic and watch the fluid spread medially."
+                "Pierce the fascia iliaca. You may feel two distinct pops. Aspirate, then slowly inject 30-40ml of local anaesthetic (within the 2 mg/kg maximum), aspirating again every 5ml, and watch the fluid spread medially. Stop if there is pain, paraesthesia, high pressure or no visible spread."
             ]
         ],
         "tips": [
@@ -267,7 +271,7 @@ export const BLOCKS = [
             "The deep circumflex iliac artery may lie directly in your needle path. Use colour Doppler."
         ],
         "troubleshooting": [
-            "Resistance to injection: You are likely intramuscular. Withdraw 1mm and re-attempt."
+            "Resistance to injection: Stop. The needle tip may be in muscle or nerve. Check its position, reposition it under ultrasound and aspirate again before injecting."
         ],
         "highRiskStructures": [
             "Femoral Artery",
@@ -275,7 +279,7 @@ export const BLOCKS = [
         ],
         "probePosition": "Transverse, lateral to femoral vessels.",
         "needleAngle": "Moderate (20-30 degrees)",
-        "typicalVolume": "30-40ml of 0.25% Levobupivacaine",
+        "typicalVolume": "30-40ml of 0.25% Levobupivacaine, up to 2 mg/kg (maximum 150 mg)",
         "link": "https://nysora.com/regional-anesthesia/topics/regional-anesthesia-for-specific-surgical-procedures/lower-extremity-regional-anesthesia-for-specific-surgical-procedures/ultrasound-guided-fascia-iliaca-block/"
     },
     {
@@ -324,7 +328,7 @@ export const BLOCKS = [
             ],
             [
                 "Injection",
-                "Advance the tip adjacent to the nerve. Aspirate. Inject 15-20ml of local anaesthetic to bathe the nerve."
+                "Advance the tip adjacent to the nerve. Aspirate, then slowly inject 15-20ml of local anaesthetic to bathe the nerve, aspirating again every 5ml. Stop if there is pain, paraesthesia, high pressure or no visible spread."
             ]
         ],
         "tips": [
@@ -367,7 +371,8 @@ export const BLOCKS = [
                 "LA allergy"
             ],
             "relative": [
-                "Pre-existing peripheral neuropathy"
+                "Pre-existing peripheral neuropathy",
+                "Risk of acute compartment syndrome: agree a surveillance plan first, and use low-concentration local anaesthetic without adjuncts"
             ]
         },
         "effects": [
@@ -392,7 +397,7 @@ export const BLOCKS = [
             ],
             [
                 "Injection",
-                "Advance inside the paraneural sheath but outside the epineurium. Aspirate. Inject 15-20ml of local anaesthetic. Look for the donut sign."
+                "Advance inside the paraneural sheath but outside the epineurium. Aspirate, then slowly inject 15-20ml of local anaesthetic, aspirating again every 5ml. Look for the donut sign. Stop if there is pain, paraesthesia, high pressure or no visible spread."
             ]
         ],
         "tips": [
