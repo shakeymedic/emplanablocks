@@ -71,13 +71,11 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-
     await page.click('text=Mark unanswered as absent');
     await page.click('text=Tick all discussed');
     await page.fill('#f-weight', '45');
-    check((await page.textContent('#trustDose')).includes('30mls of 0.25%'), `${name}: Trust table picks <50kg band`);
-    await page.click('#trustDose >> text=Use 30 ml');
-    check((await page.inputValue('#f-ml')) === '30', `${name}: Use Trust volume fills 30 ml`);
+    check((await page.textContent('#trustDose')).includes('30mls of 0.25%'), `${name}: Trust table shown as printed`);
+    check(await page.locator('#trustDose >> text=Use 30 ml').count() === 0, `${name}: no shortcut that picks a volume for the patient`);
+    await page.fill('#f-ml', '30');
     await page.fill('#f-skinMl', '5');
-    check((await page.getAttribute('#doseResult .computed-value', 'data-tone')) === 'red', `${name}: 30 ml bupivacaine + 5 ml lidocaine at 45 kg flagged over maximum`);
-    await page.fill('#f-weight', '50');
-    check((await page.textContent('#trustDose')).includes('not covered'), `${name}: 50 kg gap warning`);
+    check(!/\d%\s*of|mg\/kg of|OVER|\d mg =/.test(await page.textContent('#doseResult')) && /2 mg\/kg/.test(await page.textContent('#maxDoseTable')), `${name}: maximums per kg only, no total for the patient`);
     await page.click('[data-field="sbyb.guidance"] >> text=Ultrasound guided');
     await page.click('[data-field="complications"] >> text=None observed');
     await page.click('[data-field="contra-3"] >> text=Present');
@@ -87,7 +85,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-
     note = await page.textContent('#noteText');
     check(note.includes('Side: Left'), `${name}: note has side`);
     check(note.includes('Present: High BMI (>40)'), `${name}: note has contraindication`);
-    check(note.includes('Bupivacaine 0.25%: 30 ml (75 mg'), `${name}: note has dose`);
+    check(note.includes('Bupivacaine 0.25%: 30 ml\n') && !note.includes('75 mg'), `${name}: note has volume only`);
     check(note.includes('Complications: none observed'), `${name}: note has complications`);
     check(note.includes('NOT RECORDED IN THIS NOTE'), `${name}: note lists gaps`);
 
@@ -118,8 +116,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-
     check((await page.textContent('#noteText')).includes('Side: Left'), `${name}: entries kept across tabs`);
 
     await page.click('.tab >> text=Safety');
-    await page.fill('#c-weight', '70');
-    check((await page.textContent('#calcOut')).includes('Bolus 105 ml'), `${name}: lipid bolus for 70 kg`);
+    check(await page.locator('#c-weight').count() === 0 && (await page.textContent('.learn')).includes('Bolus 1.5 ml/kg'), `${name}: lipid doses per kg, no calculator`);
     await noSideways('safety');
     if (shots) await page.screenshot({ path: `${shots}/${name}-safety.png`, fullPage: true });
 
@@ -153,28 +150,10 @@ await scenario('B01 invalid volume', '#/b/femoral', async (page, ok) => {
     await page.fill('#f-weight', '45');
     await page.fill('#f-ml', '3..0');
     await page.fill('#f-skinMl', '5');
-    ok(!/of the calculated maximum/.test(await page.textContent('#doseResult')), 'no total on screen');
     ok(!/of the calculated maximum/.test(await noteOf(page)), 'no total in the note');
     ok(await page.isVisible('#f-ml-error') && await page.getAttribute('#f-ml', 'aria-invalid') === 'true', 'field marked');
     await page.fill('#f-ml', '30');
-    ok(!(await page.isVisible('#f-ml-error')) && /This block and skin: 120%/.test(await page.textContent('#doseResult')), 'total returns once corrected');
-});
-
-await scenario('B01 invalid height', '#/b/femoral/safety', async (page, ok) => {
-    await page.fill('#c-weight', '100');
-    await page.fill('#c-height', '15o');
-    const out = await page.textContent('#calcOut');
-    ok(!/Levobupivacaine/.test(out) && /Bolus 150 ml/.test(out), 'maximum doses withheld, lipid doses kept');
-});
-
-await scenario('B02 just over the maximum', '#/b/femoral', async (page, ok) => {
-    await page.selectOption('#f-drug', 'bupi05');
-    await page.fill('#f-weight', '75');
-    await page.fill('#f-ml', '30.1');
-    ok(await page.getAttribute('#doseResult .computed-value', 'data-tone') === 'red', '150.5 mg against 150 mg is red');
-    ok(/100\.3%/.test(await page.textContent('#doseResult')), 'percentage shows the excess');
-    await page.fill('#f-ml', '30');
-    ok(/This is at the maximum/.test(await page.textContent('#doseResult')), 'exactly at the maximum is said separately');
+    ok(!(await page.isVisible('#f-ml-error')) && /Levobupivacaine 0\.25%: 30 ml/.test(await noteOf(page)), 'volume recorded once corrected');
 });
 
 await scenario('B03 side change', '#/b/femoral', async (page, ok) => {
@@ -301,34 +280,19 @@ await scenario('B13 slider focus', '#/b/femoral/learn', async (page, ok) => {
 
 // Clinical wording changed in docs/perplexity-clinical-fixes.md.
 const noScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-await scenario('C01 Trust volume over the maximum', '', async (page, ok) => {
+await scenario('C01 Trust table shown as printed', '', async (page, ok) => {
     await page.selectOption('#trustSelect', 'uhb');
     await page.click('.block-card[data-id="fib"]');
     await page.fill('#f-weight', '37.4');
-    ok(await page.locator('#trustDose >> text=Use 30 ml').count() === 0 && /30 ml is over the 2 mg\/kg maximum for 37.4 kg/.test(await page.textContent('#trustDose')), 'no shortcut, and the reason is given');
-    await page.fill('#f-weight', '37.5');
-    ok(await page.locator('#trustDose >> text=Use 30 ml').count() === 1, 'shortcut kept at the maximum');
+    ok(await page.locator('#trustDose >> text=Use 30 ml').count() === 0 && /maximum per kg/.test(await page.textContent('#trustDose')), 'no shortcut; check against the maximum per kg');
     ok(await noScroll(page), 'no sideways scroll');
-});
-
-await scenario('C02 short height', '#/b/fib/safety', async (page, ok) => {
-    await page.fill('#c-weight', '100');
-    await page.selectOption('#c-sex', 'F');
-    await page.fill('#c-height', '150');
-    const out = await page.textContent('#calcOut');
-    ok(!/Levobupivacaine/.test(out) && /does not cover this height/.test(out) && /Bolus 150 ml/.test(out), 'no fall back to actual weight, lipid doses kept');
-    await page.fill('#c-height', '155');
-    ok(/Dosing weight used: 47.9 kg/.test(await page.textContent('#calcOut')), 'ideal weight still used when it applies');
-    await page.fill('#c-height', '');
-    ok(/Dosing weight used: 100 kg/.test(await page.textContent('#calcOut')), 'actual weight when no height is given');
 });
 
 await scenario('C02 to C04 dose scope', '#/b/femoral', async (page, ok) => {
     ok(/Adults only.*lean body weight/.test(await page.textContent('#sec-4')), 'scope shown before a weight is entered');
-    await page.fill('#f-weight', '70');
-    await page.fill('#f-ml', '30');
-    ok(/last 4 hours/.test(await page.textContent('#doseResult')), 'other local anaesthetic mentioned with the result');
-    ok(/too high in obesity/.test(await page.textContent('#doseResult')), 'obesity warning beside the result');
+    ok(await page.locator('#f-height, #c-height, #c-weight').count() === 0, 'no height or calculator inputs');
+    ok(/last 4 hours/.test(await page.textContent('#doseResult')), 'other local anaesthetic mentioned with the maximums');
+    ok(/does not calculate doses/.test(await page.textContent('#doseResult')), 'says it does not calculate doses');
     await page.click('.tab >> text=Safety');
     ok(/Adults only/.test(await page.textContent('.learn')), 'scope shown on Safety');
 });
@@ -344,57 +308,8 @@ await scenario('C06 absolute contraindication', '#/b/fib', async (page, ok) => {
 });
 
 await scenario('C09 lipid instructions', '#/b/fib/safety', async (page, ok) => {
-    await page.fill('#c-weight', '70');
-    const out = await page.textContent('#calcOut');
-    ok(/no ROSC at 5 minutes: double the infusion to 2100 ml\/h/.test(out) && /until the patient is stable. Do not exceed 840 ml/.test(out), 'arrest step, end point and limit');
-    ok(await noScroll(page), 'no sideways scroll');
-});
-
-// Owner decisions, 26 December.
-await scenario('Dosing weight on the Dose step', '#/b/femoral', async (page, ok) => {
-    const result = () => page.textContent('#doseResult');
-    await page.fill('#f-weight', '80');
-    await page.fill('#f-ml', '45');
-    ok(/Dosing weight 80 kg \(actual weight/.test(await result()) && /75% of the calculated/.test(await result()), 'actual weight when no height is given');
-    await page.fill('#f-height', '160');
-    ok((await result()).includes('choose the sex for ideal body weight') && !/% of the calculated/.test(await result()), 'sex starts blank: no maximum until it is chosen');
-    await page.selectOption('#f-sex', 'F');
-    ok(/Dosing weight 52.4 kg \(the lower of actual 80 kg and ideal 52.4 kg\)/.test(await result()), 'says which weight was used');
-    ok(/for a dosing weight of 52.4 kg: 104.8 mg = 41.9 ml/.test(await result()) && /107% of the calculated/.test(await result()), 'maximum and total use it');
-    ok(!/too high in obesity/.test(await result()) && await page.getAttribute('#doseResult .computed-value', 'data-tone') === 'red', 'over the maximum, without the actual weight warning');
-    ok(/Dosing weight: 52.4 kg/.test(await noteOf(page)), 'in the note');
-    ok(await noScroll(page), 'no sideways scroll');
-    for (const [height, words] of [['16o', 'the height is not a valid number'], ['150', 'does not cover this height (152.4 to 250 cm only)'], ['0', 'does not cover this height']]) {
-        await page.fill('#f-height', height);
-        ok((await result()).includes(words) && !/Maximum Levo|% of/.test(await result()) && !/calculated maximum/.test(await noteOf(page)), `no maximum for height ${height}`);
-        ok(await page.isVisible('#f-height-error') === (height === '16o'), `field error for height ${height}`);
-    }
-    await page.fill('#f-height', '160');
-    await page.click('.tab >> text=Learn');
-    await page.click('.tab >> text=Do the block');
-    ok(await page.inputValue('#f-height') === '160' && await page.inputValue('#f-sex') === 'F' && /Dosing weight 52.4 kg/.test(await result()), 'height and sex kept across tabs');
-    await page.click('.tab >> text=Safety');
-    await page.fill('#c-weight', '80');
-    await page.selectOption('#c-sex', 'F');
-    await page.fill('#c-height', '160');
-    ok(/Dosing weight used: 52.4 kg/.test(await page.textContent('#calcOut')), 'Safety tab gives the same weight');
-    await page.fill('#c-height', '0');
-    ok(!/Levobupivacaine/.test(await page.textContent('#calcOut')), 'Safety tab gives no maximum for height 0');
-});
-
-await scenario('Dosing weight and the Trust table', '', async (page, ok) => {
-    await page.selectOption('#trustSelect', 'uhb');
-    await page.click('.block-card[data-id="fib"]');
-    const use = page.locator('#trustDose >> text=Use 40 ml');
-    await page.fill('#f-weight', '80');
-    ok(await use.count() === 1, 'shortcut offered at 80 kg actual weight');
-    await page.fill('#f-height', '155');
-    await page.selectOption('#f-sex', 'F');
-    const box = await page.textContent('#trustDose');
-    ok(/Trust table for 80 kg: 40 mls/.test(box), 'band still from the weight entered');
-    ok(await use.count() === 0 && /40 ml is over the 2 mg\/kg maximum for a dosing weight of 47.9 kg \(95.8 mg = 38.3 ml\)/.test(box), 'no shortcut when over the maximum for the dosing weight');
-    await page.fill('#f-height', '150');
-    ok(await use.count() === 0 && /has not been checked against a maximum/.test(await page.textContent('#trustDose')), 'no shortcut when no maximum can be worked out');
+    const out = await page.textContent('.learn');
+    ok(/no ROSC at 5 minutes: double the infusion to 30 ml\/kg\/h/.test(out) && /until the patient is stable. Do not exceed 12 ml\/kg in total/.test(out), 'arrest step, end point and limit, per kg');
     ok(await noScroll(page), 'no sideways scroll');
 });
 

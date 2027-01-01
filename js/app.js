@@ -1,14 +1,14 @@
 // app.js - Regional Anaesthesia Guide. Static app, no build step, no patient data stored or sent.
 import { BLOCKS, REGIONS, blockById } from './blocks.js';
 import { TRUSTS, locssipFor, genericChecklist, trustById, isPastReview } from './checklists.js';
-import { DRUGS, BLOCK_DRUGS, SKIN_DRUGS, maxDose, doseCheck, trustBand, dosingWeight, HEIGHT_PROBLEMS, lipidDoses, parseAmount } from './dose.js';
+import { DRUGS, BLOCK_DRUGS, SKIN_DRUGS, parseAmount } from './dose.js';
 import { renderNote, noteIdentifiers, contraindicationShown, addMinutes, localIso, fmtDate, clearSideChecks, markUnansweredAbsent, painScoreValid, changeWhen, obsNeedConfirming, timedObsTicked, PROCEDURE_OPTIONS, COLD_OPTIONS, COMPLICATIONS, afterInstructions } from './note.js';
 import { sonoSVG, sonoNote } from './sonoanatomy.js';
 import { mediaFor } from './learnmedia.js';
 import { bodyMapSVG } from './bodymap.js';
 import { icon } from './icons.js';
 
-export const VERSION = '2.2.0';
+export const VERSION = '2.3.0';
 
 const main = document.getElementById('main');
 document.getElementById('version').textContent = VERSION;
@@ -451,8 +451,19 @@ function checkTile(id, label, checked, onChange, extraClass = '') {
     return el('label', { class: 'option check ' + extraClass, for: id }, input, el('span', { class: 'tick' }, icon('check', 14)), el('span', { text: label }));
 }
 
-// Shown with both dose calculators.
+// Shown with the dose reference (dose step and Safety tab).
 const DOSE_SCOPE = 'Adults only: for children under 16, use the BNFc and your Trust’s paediatric guideline. These are upper limits for the average adult: reduce the dose in frail, elderly or acutely unwell patients. In obesity, use lean body weight, not actual weight.';
+
+// The app does not work out doses for a patient: a patient-specific dose calculation is likely to make
+// software a medical device under MHRA guidance (v1.10g). It shows the maximums per kg instead.
+const NO_CALC = 'This guide does not calculate doses for a patient. Work out the maximum yourself (the lower of the mg/kg dose and the cap) and have it checked.';
+
+function maxDoseTable() {
+    const keys = [...BLOCK_DRUGS, ...SKIN_DRUGS];
+    return el('div', { class: 'table-wrap' }, el('table', { id: 'maxDoseTable' },
+        el('thead', {}, el('tr', {}, el('th', { text: 'Drug (plain)' }), el('th', { text: 'Strength' }), el('th', { text: 'Maximum' }), el('th', { text: 'Cap' }))),
+        el('tbody', {}, keys.map((k) => el('tr', {}, el('td', { text: DRUGS[k].label }), el('td', { text: `${DRUGS[k].mgPerMl} mg/ml` }), el('td', { text: `${DRUGS[k].maxMgKg} mg/kg` }), el('td', { text: `${DRUGS[k].capMg} mg` }))))));
+}
 
 function appNote(text) {
     return text ? el('p', { class: 'app-note' }, el('strong', { text: 'App note: ' }), text) : null;
@@ -563,8 +574,6 @@ function doseStep(block, proto, s) {
     const d = s.dose;
     const wrap = el('div', {});
     const weight = numberInput('f-weight', d.weight);
-    const height = numberInput('f-height', d.height);
-    const sex = el('select', { id: 'f-sex' }, el('option', { value: '', text: 'Choose' }), el('option', { value: 'M', text: 'Male', selected: d.sex === 'M' }), el('option', { value: 'F', text: 'Female', selected: d.sex === 'F' }));
     const est = el('input', { type: 'checkbox', id: 'f-weightEst', checked: !!d.weightEstimated });
     const drug = drugSelect('f-drug', BLOCK_DRUGS, d.drug);
     const ml = numberInput('f-ml', d.ml);
@@ -573,8 +582,6 @@ function doseStep(block, proto, s) {
     const result = el('div', { id: 'doseResult', 'aria-live': 'polite' });
 
     weight.addEventListener('input', () => { d.weight = weight.value; refreshDose(block, proto, s); });
-    height.addEventListener('input', () => { d.height = height.value; refreshDose(block, proto, s); });
-    sex.addEventListener('change', () => { d.sex = sex.value; refreshDose(block, proto, s); });
     est.addEventListener('change', () => { d.weightEstimated = est.checked; });
     drug.addEventListener('change', () => { d.drug = drug.value; refreshDose(block, proto, s); });
     ml.addEventListener('input', () => { d.ml = ml.value; refreshDose(block, proto, s); });
@@ -586,9 +593,6 @@ function doseStep(block, proto, s) {
         el('div', { class: 'row wrap' },
             el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-weight', text: 'Actual weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' })), fieldError('f-weight')),
             el('label', { class: 'flag inline' }, est, el('span', { text: 'Estimated weight' }))),
-        el('div', { class: 'row wrap field-wrap' },
-            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-height', text: 'Height (optional)' }), el('div', { class: 'input-unit number' }, height, el('span', { class: 'unit', text: 'cm' })), fieldError('f-height')),
-            el('div', { class: 'field' }, el('label', { class: 'label', for: 'f-sex', text: 'Sex (for ideal body weight)' }), sex)),
         el('div', { id: 'trustDose' }),
         el('div', { class: 'row wrap' },
             el('div', { class: 'grow field' }, el('label', { class: 'label', for: 'f-drug', text: 'Block local anaesthetic' }), drug),
@@ -599,7 +603,7 @@ function doseStep(block, proto, s) {
         el('p', { class: 'hint', text: 'Enter the volumes actually given (the total for both sides if bilateral). Leave the skin volume empty if it was not used. If no block drug was injected, enter 0.' }),
         result,
         teach('Teach me: why doses add up',
-            el('p', { text: 'Local anaesthetics have additive toxicity. If you give lidocaine for the skin and bupivacaine for the block, each uses up part of the patient’s safe total. The app shows each drug as a share of its own maximum and adds them together.' }),
+            el('p', { text: 'Local anaesthetics have additive toxicity. If you give lidocaine for the skin and bupivacaine for the block, each uses up part of the patient’s safe total, so count both against the maximum.' }),
             el('p', { text: 'Frail, older and low-weight patients reach toxic levels sooner. Hip fracture patients are often all three.' })));
     queueMicrotask(() => refreshDose(block, proto, s));
     return wrap;
@@ -607,58 +611,29 @@ function doseStep(block, proto, s) {
 
 function refreshDose(block, proto, s) {
     const d = s.dose;
-    const w = parseAmount(d.weight).value; // as entered: finds the Trust table band
-    const dw = dosingWeight(d.weight, d.height, d.sex); // for every maximum
-    const reduced = dw.kg !== null && dw.kg < dw.actual;
-    const forWeight = `${reduced ? 'a dosing weight of ' : ''}${dw.kg} kg`;
     const trustBox = document.getElementById('trustDose');
     const result = document.getElementById('doseResult');
     if (!trustBox || !result) return;
-    [['f-weight', d.weight], ['f-height', d.height], ['f-ml', d.ml], ['f-skinMl', d.skinMl]].forEach(([id, v]) => setFieldError(id, parseAmount(v).invalid ? NUMBER_ERROR : ''));
+    [['f-weight', d.weight], ['f-ml', d.ml], ['f-skinMl', d.skinMl]].forEach(([id, v]) => setFieldError(id, parseAmount(v).invalid ? NUMBER_ERROR : ''));
     trustBox.replaceChildren();
     if (proto.doseTable) {
+        // The Trust table as printed on the LocSSIP. The app does not pick a row for the patient.
         const tbl = proto.doseTable;
         const table = el('table', { class: 'mini' },
             el('thead', {}, el('tr', {}, el('th', { text: 'Weight' }), el('th', { text: tbl.drug }))),
-            el('tbody', {}, tbl.bands.map((b) => el('tr', { class: w > 0 && b.test(w) ? 'hit' : '' }, el('td', { text: b.label }), el('td', { text: b.text })))));
-        const band = trustBand(tbl, w);
-        const parts = [el('p', { class: 'source' }, icon('shield-check', 14), `${proto.reference} dose table`), table];
-        if (band && band.gap) parts.push(callout('amber', 'triangle-alert', tbl.gapNote));
-        if (band && band.band) {
-            const use = el('button', { type: 'button', class: 'btn secondary small', text: `Use ${band.band.volume} ml` });
-            use.addEventListener('click', () => {
-                d.ml = String(band.band.volume);
-                document.getElementById('f-ml').value = d.ml;
-                const drug = document.getElementById('f-drug');
-                drug.value = tbl.drugKey; d.drug = tbl.drugKey;
-                s.touched = true; refreshDose(block, proto, s); update(block);
-            });
-            const over = !dw.problem && doseCheck(dw.kg, [{ drug: tbl.drugKey, ml: band.band.volume }]).over;
-            const cap = maxDose(tbl.drugKey, dw.kg);
-            parts.push(el('div', { class: 'row wrap' }, el('span', { text: `Trust table for ${w} kg: ${band.band.text}` }), over || dw.problem ? null : use));
-            if (dw.problem) parts.push(el('p', { class: 'hint', text: 'App check: this volume has not been checked against a maximum dose. See the app dose check below.' }));
-            if (over) parts.push(callout('amber', 'triangle-alert', `App check: ${band.band.volume} ml is over the ${DRUGS[tbl.drugKey].maxMgKg} mg/kg maximum for ${forWeight} (${cap.mg} mg = ${cap.ml} ml). Do not give the full table volume.`));
-        }
-        parts.push(el('p', { class: 'hint', text: `Equipment list includes ${tbl.skinDrug.volume} ml ${tbl.skinDrug.label}. Enter only the volume injected.` }));
-        trustBox.append(el('div', { class: 'trust-dose' }, ...parts));
+            el('tbody', {}, tbl.bands.map((b) => el('tr', {}, el('td', { text: b.label }), el('td', { text: b.text })))));
+        trustBox.append(el('div', { class: 'trust-dose' },
+            el('p', { class: 'source' }, icon('shield-check', 14), `${proto.reference} dose table`), table,
+            el('p', { class: 'hint', text: tbl.gapNote }),
+            el('p', { class: 'hint', text: `Check the table volume against the maximum per kg below before you give it. Equipment list includes ${tbl.skinDrug.volume} ml ${tbl.skinDrug.label}. Enter only the volume injected.` })));
     }
-
-    result.replaceChildren();
-    if (!(w > 0)) { result.append(el('p', { class: 'hint', text: 'Enter the weight to see the maximum doses.' })); return; }
-    const mx = maxDose(d.drug, dw.kg);
-    const entries = [{ drug: d.drug, ml: d.ml }, { drug: d.skinDrug, ml: d.skinMl }];
-    const chk = doseCheck(dw.kg ?? '', entries);
-    const rows = chk.lines.map((l) => el('li', { text: `${l.label}: ${l.ml} ml = ${l.mg} mg${mx ? ` (${l.mgPerKg} mg/kg${reduced ? ' of dosing weight' : ''}), ${l.percent}% of its maximum ${l.maxMg} mg` : ''}` }));
-    result.append(el('div', { class: 'computed-value', 'data-tone': chk.tone },
-        el('p', { class: 'calc-title' }, icon('scale', 16), 'App dose check (not part of the LocSSIP)'),
-        el('p', { text: dw.problem ? HEIGHT_PROBLEMS[dw.problem] : dw.ideal ? `Dosing weight ${dw.kg} kg (the lower of actual ${dw.actual} kg and ideal ${dw.ideal} kg).` : `Dosing weight ${dw.kg} kg (actual weight; add a height to compare with ideal body weight).` }),
-        mx ? el('p', { text: `Maximum ${DRUGS[d.drug].label} for ${forWeight}: ${mx.mg} mg = ${mx.ml} ml${mx.capped ? ' (150 mg cap applies)' : ''}, if nothing else is given.` }) : null,
-        rows.length ? el('ul', { class: 'bullets' }, rows) : null,
-        chk.invalid ? el('p', {}, el('strong', { text: 'No total shown: ' }), 'one of the volumes is not a valid number. Correct it first.') : null,
-        chk.totalPercent !== null && rows.length ? el('p', {}, el('strong', { text: `This block and skin: ${chk.totalPercent}% of the calculated maximum.` }),
-            chk.tone === 'red' ? ' This is over the maximum. Stop and recheck before giving any more.' : chk.atLimit ? ' This is at the maximum.' : chk.tone === 'amber' ? ' Close to the maximum.' : '') : null,
-        rows.length ? el('p', { text: 'Not included: any other local anaesthetic given in the last 4 hours (other blocks, wounds, chest drain). It counts towards the same maximum.' }) : null,
-        el('p', { class: 'muted small', text: (dw.problem ? '' : dw.ideal ? 'Based on the lower of actual and ideal body weight. ' : 'Based on actual body weight because no height was entered, so the maximum shown will be too high in obesity. ') + 'Plain solutions: bupivacaine and levobupivacaine 2 mg/kg (150 mg cap), lidocaine 3 mg/kg (200 mg cap). Follow your Trust’s guidance where it differs.' })));
+    if (result.childElementCount) return; // static content, built once
+    result.append(el('div', { class: 'computed-value', 'data-tone': 'neutral' },
+        el('p', { class: 'calc-title' }, icon('scale', 16), 'Maximum doses (not part of the LocSSIP)'),
+        maxDoseTable(),
+        el('p', { text: NO_CALC }),
+        el('p', { text: 'Count any other local anaesthetic given in the last 4 hours (other blocks, wounds, chest drain) towards the same maximum.' }),
+        el('p', { class: 'muted small', text: 'Bupivacaine and levobupivacaine: 2 mg/kg in any 4 hours, single doses up to 150 mg (SmPC). Lidocaine: 3 mg/kg plain up to 200 mg (BNF). Follow your Trust’s guidance where it differs.' })));
 }
 
 // ---------- Procedure step ----------
@@ -924,51 +899,23 @@ function renderLearn(block) {
 // Safety tab
 // ---------------------------------------------------------------------------------------------
 function renderSafety() {
-    const weight = numberInput('c-weight', '');
-    const height = numberInput('c-height', '');
-    const sex = el('select', { id: 'c-sex' }, el('option', { value: '', text: 'Choose' }), el('option', { value: 'M', text: 'Male' }), el('option', { value: 'F', text: 'Female' }));
-    const out = el('div', { id: 'calcOut', 'aria-live': 'polite' });
-    const calc = () => {
-        const w = parseAmount(weight.value).value;
-        setFieldError('c-weight', parseAmount(weight.value).invalid ? NUMBER_ERROR : '');
-        setFieldError('c-height', parseAmount(height.value).invalid ? NUMBER_ERROR : '');
-        out.replaceChildren();
-        if (!(w > 0)) { out.append(el('p', { class: 'hint', text: 'Enter a weight.' })); return; }
-        const dw = dosingWeight(weight.value, height.value, sex.value);
-        const rows = dw.problem ? [] : ['levo025', 'levo05', 'bupi025', 'bupi05', 'lido1', 'lido2'].map((k) => {
-            const m = maxDose(k, dw.kg);
-            return el('tr', {}, el('td', { text: DRUGS[k].label }), el('td', { text: `${m.mg} mg` }), el('td', { text: `${m.ml} ml` }));
-        });
-        const lip = lipidDoses(w);
-        out.append(
-            el('p', { text: dw.problem ? HEIGHT_PROBLEMS[dw.problem] : dw.ideal ? `Ideal body weight ${dw.ideal} kg. Dosing weight used: ${dw.kg} kg (the lower of actual and ideal).` : `Dosing weight used: ${dw.kg} kg (actual weight; add a height to compare with ideal body weight).` }),
-            dw.problem ? '' : el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Drug (plain)' }), el('th', { text: 'Maximum' }), el('th', { text: 'Volume' }))), el('tbody', {}, rows))),
-            el('p', { class: 'hint', text: 'Each maximum assumes no other local anaesthetic is given. Doses of different drugs add together.' }),
-            el('div', { class: 'computed-value', 'data-tone': 'red' },
-                el('p', { class: 'calc-title' }, icon('circle-alert', 16), `Lipid emulsion 20% for ${w} kg (actual weight)`),
-                bullets([`Bolus ${lip.bolusMl} ml (1.5 ml/kg) over 2 to 3 minutes`, `Then infusion ${lip.infusionMlPerHour} ml/h (15 ml/kg/h)`,
-                    `Cardiac arrest with no ROSC at 5 minutes: double the infusion to ${lip.doubledMlPerHour} ml/h (30 ml/kg/h) and repeat the bolus, up to two more, 5 minutes apart, until ROSC`,
-                    `Not in arrest but unstable or deteriorating: repeat the bolus at 5 and 10 minutes, and double the infusion to ${lip.doubledMlPerHour} ml/h at any time after 5 minutes`,
-                    `Continue the infusion until the patient is stable. Do not exceed ${lip.maxCumulativeMl} ml in total (12 ml/kg)`])));
-    };
-    [weight, height].forEach((i) => i.addEventListener('input', calc));
-    sex.addEventListener('change', calc);
-    queueMicrotask(calc);
-
     return el('div', { class: 'learn' },
         el('section', { class: 'card' },
-            el('h2', {}, icon('scale', 18), ' Maximum dose calculator (adults)'),
+            el('h2', {}, icon('scale', 18), ' Maximum doses (adults)'),
             el('p', { class: 'hint', text: DOSE_SCOPE }),
-            el('div', { class: 'row wrap' },
-                el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-weight', text: 'Actual weight' }), el('div', { class: 'input-unit number' }, weight, el('span', { class: 'unit', text: 'kg' })), fieldError('c-weight')),
-                el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-height', text: 'Height (optional)' }), el('div', { class: 'input-unit number' }, height, el('span', { class: 'unit', text: 'cm' })), fieldError('c-height')),
-                el('div', { class: 'field' }, el('label', { class: 'label', for: 'c-sex', text: 'Sex (for ideal body weight)' }), sex)),
-            out),
+            maxDoseTable(),
+            el('p', { class: 'hint', text: NO_CALC + ' Each maximum assumes no other local anaesthetic is given. Doses of different drugs add together.' }),
+            el('div', { class: 'computed-value', 'data-tone': 'red' },
+                el('p', { class: 'calc-title' }, icon('circle-alert', 16), 'Lipid emulsion 20% (actual body weight)'),
+                bullets(['Bolus 1.5 ml/kg over 2 to 3 minutes', 'Then infusion 15 ml/kg/h',
+                    'Cardiac arrest with no ROSC at 5 minutes: double the infusion to 30 ml/kg/h and repeat the bolus, up to two more, 5 minutes apart, until ROSC',
+                    'Not in arrest but unstable or deteriorating: repeat the bolus at 5 and 10 minutes, and double the infusion to 30 ml/kg/h at any time after 5 minutes',
+                    'Continue the infusion until the patient is stable. Do not exceed 12 ml/kg in total']))),
         el('section', { class: 'card last' },
             el('h2', {}, icon('shield-alert', 18), ' Local anaesthetic systemic toxicity (LAST)'),
             el('div', { class: 'learn-grid' },
                 el('div', {}, el('h3', { text: 'Signs' }), bullets(['Peri-oral tingling, metallic taste, tinnitus', 'Agitation, confusion, slurred speech, loss of consciousness', 'Muscle twitching and seizures', 'Early tachycardia and hypertension; later bradycardia, arrhythmia, hypotension and cardiac arrest', 'Onset can be delayed. Rarely, cardiac arrest comes without earlier neurological signs'])),
-                el('div', {}, el('h3', { text: 'Immediate management' }), bullets(['Stop injecting. Call for help, the arrest trolley and the lipid rescue pack.', 'Airway: 100% oxygen, ventilate, avoid hypercarbia. Hyperventilate if there is metabolic acidosis. Confirm IV access.', 'Seizures: small incremental doses of a benzodiazepine.', 'Cardiac arrest: start CPR, give lipid emulsion, use adrenaline 1 microgram/kg or less, avoid vasopressin. Recovery can take over an hour: consider prolonged resuscitation and ECPR.', 'No cardiac arrest: treat hypotension and arrhythmias conventionally, and consider lipid emulsion.', 'Lipid emulsion 20%: 1.5 ml/kg over 2 to 3 minutes, then 15 ml/kg/h (see the calculator above).', 'Afterwards: monitor for pancreatitis and report the incident.']))),
+                el('div', {}, el('h3', { text: 'Immediate management' }), bullets(['Stop injecting. Call for help, the arrest trolley and the lipid rescue pack.', 'Airway: 100% oxygen, ventilate, avoid hypercarbia. Hyperventilate if there is metabolic acidosis. Confirm IV access.', 'Seizures: small incremental doses of a benzodiazepine.', 'Cardiac arrest: start CPR, give lipid emulsion, use adrenaline 1 microgram/kg or less, avoid vasopressin. Recovery can take over an hour: consider prolonged resuscitation and ECPR.', 'No cardiac arrest: treat hypotension and arrhythmias conventionally, and consider lipid emulsion.', 'Lipid emulsion 20%: 1.5 ml/kg over 2 to 3 minutes, then 15 ml/kg/h (see the doses above).', 'Afterwards: monitor for pancreatitis and report the incident.']))),
             el('p', { class: 'hint', text: 'Summarised from the Association of Anaesthetists Quick Reference Handbook 3-10 (local anaesthetic toxicity, version 2, June 2023) and the Resuscitation Council UK 2025 special circumstances guidelines. Use your department’s copy in an emergency.' })),
         el('section', { class: 'card' },
             el('h2', { text: 'Sources for the dose figures' }),

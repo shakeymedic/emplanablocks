@@ -16,13 +16,6 @@ test('C01: fascia iliaca volumes are always given with the 2 mg/kg and 150 mg li
     assert.ok(!/at least 30/.test(JSON.stringify(fib)));
 });
 
-test('C03: the note labels the percentage as this block and skin only', () => {
-    const s = blank();
-    Object.assign(s.dose, { weight: '70', ml: '30' });
-    const { text } = renderNote(by('fib'), genericChecklist(by('fib')), s);
-    assert.match(text, /This block and skin only: 54% .*last 4 hours is not included/);
-});
-
 test('C06: an absolute contraindication says stop, and only a relative one asks who agreed to continue', () => {
     const fib = by('fib');
     const proto = genericChecklist(fib);
@@ -82,46 +75,12 @@ test('C11: pneumothorax is a consent risk for chest wall blocks only, and the le
 // Owner decisions, 26 December.
 const noteFor = (id, s, proto = genericChecklist(by(id))) => renderNote(by(id), proto, s);
 
-test('Dosing weight: the note records it and checks the dose against it', () => {
+test('No dose calculation: the note gives no dosing weight, percentage or Trust table row for the patient', () => {
     const s = blank();
-    Object.assign(s.dose, { weight: '80', height: '160', sex: 'F', ml: '45' }); // 112.5 mg: 75% at 80 kg (150 mg cap), 107% at 52.4 kg
-    const { text } = noteFor('fib', s);
-    assert.match(text, /- Weight: 80 kg\n- Dosing weight: 52\.4 kg \(the lower of actual 80 kg and ideal 52\.4 kg; ideal is for height 160 cm, female\)/);
-    assert.match(text, /112\.5 mg, 2\.15 mg\/kg of dosing weight/);
-    assert.match(text, /107% of the calculated maximum for the dosing weight \(OVER THE MAXIMUM\)/);
-});
-
-test('Dosing weight: actual weight is used, and said to be, when it is lower or there is no height', () => {
-    const s = blank();
-    Object.assign(s.dose, { weight: '45', height: '160', sex: 'F', ml: '30' });
-    assert.match(noteFor('fib', s).text, /- Dosing weight: 45 kg \(the lower of actual 45 kg and ideal 52\.4 kg/);
-    delete s.dose.height;
-    const { text, missing } = noteFor('fib', s);
-    assert.match(text, /- Dosing weight: 45 kg \(actual weight; no height entered\)/);
-    assert.match(text, /30 ml \(75 mg, 1\.67 mg\/kg\)[\s\S]*83% of the calculated maximum for this weight/);
-    assert.ok(!missing.some((m) => /height/.test(m)), 'height is optional');
-    s.dose.weight = '';
-    assert.ok(!/Dosing weight/.test(noteFor('fib', s).text));
-});
-
-test('Dosing weight: a height that cannot be used gives no percentage in the note', () => {
-    for (const [height, reason] of [['16o', /height entered is not a valid number/], ['150', /does not cover a height of 150 cm/]]) {
-        const s = blank();
-        Object.assign(s.dose, { weight: '80', height, sex: 'F', ml: '45' });
-        const { text, missing } = noteFor('fib', s);
-        assert.match(text, reason);
-        assert.match(text, /45 ml \(112\.5 mg\)/);
-        assert.ok(!/of the calculated maximum|mg\/kg/.test(text), height);
-        assert.equal(missing.includes('Dose: height (the entry is not a valid number)'), height === '16o');
-    }
-});
-
-test('Dosing weight: the Trust table band still comes from the weight entered', () => {
-    const s = blank();
-    Object.assign(s.dose, { drug: 'bupi025', weight: '80', height: '155', sex: 'F', ml: '40' }); // ideal 47.9 kg
+    Object.assign(s.dose, { drug: 'bupi025', weight: '80', ml: '40' });
     const { text } = noteFor('fib', s, locssipFor('uhb', 'fib'));
-    assert.match(text, /Trust dose table \(UHB465_V2\): >50kg: 40 mls/);
-    assert.match(text, /OVER THE MAXIMUM/);
+    assert.match(text, /- Weight: 80 kg\n- Bupivacaine 0\.25%: 40 ml/);
+    assert.ok(!/Dosing weight|of the calculated maximum|OVER THE MAXIMUM|Trust dose table/.test(text));
 });
 
 test('Consent conflict: the note says so when both consent and refusal are recorded, on every generic list', () => {

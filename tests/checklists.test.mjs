@@ -71,9 +71,9 @@ test('a completed UHB checklist produces the expected note', () => {
     assert.match(text, /Indication: Neck of femur fractures/);
     assert.match(text, /Present: High BMI \(>40\)/);
     assert.match(text, /Decision to continue discussed with: Name and designation: Dr B Consultant|discussed with: Name and designation: Dr B Consultant/);
-    assert.match(text, /Bupivacaine 0\.25%: 40 ml \(100 mg, 1\.61 mg\/kg\)/);
-    assert.match(text, /Lidocaine 1% \(plain\): 5 ml \(50 mg, 0\.81 mg\/kg\)/);
-    assert.match(text, /Trust dose table \(UHB465_V2\): >50kg: 40 mls of 0\.25%/);
+    assert.match(text, /- Bupivacaine 0\.25%: 40 ml\n/);
+    assert.match(text, /- Lidocaine 1% \(plain\): 5 ml\n/);
+    assert.ok(!/Trust dose table|mg\/kg/.test(text), 'no dose worked out for the patient');
     assert.match(text, /Ultrasound machine: Sonosite PX/);
     assert.match(text, /Complications: none observed at the time of this note/);
     assert.match(text, /still due: 10 mins \(14:10\)/);
