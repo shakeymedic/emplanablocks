@@ -2,7 +2,7 @@
 // Nothing is written into the note unless the user recorded it. Unrecorded checklist items are
 // listed at the end under "Not recorded" so gaps are visible rather than hidden.
 
-import { DRUGS, doseCheck, dosingWeight, parseAmount } from './dose.js';
+import { DRUGS, parseAmount } from './dose.js';
 import { findIdentifiers } from './identifiers.js';
 
 export const PROCEDURE_OPTIONS = {
@@ -152,35 +152,21 @@ function listLines(section, state, missing) {
 
 const NOT_A_NUMBER = '(the entry is not a valid number)';
 
+// Records what was given. The note does not work out mg, mg/kg or a share of the maximum: a
+// patient-specific dose calculation is likely to make software a medical device (MHRA v1.10g).
 function doseLines(protocol, section, state, missing) {
     const d = state.dose || {};
     const weight = parseAmount(d.weight);
     const w = weight.value;
     const blockMl = parseAmount(d.ml);
-    const entries = [];
-    if (d.drug && d.ml) entries.push({ drug: d.drug, ml: d.ml });
-    if (d.skinDrug && d.skinMl) entries.push({ drug: d.skinDrug, ml: d.skinMl });
     const out = [];
-    const dw = dosingWeight(d.weight, d.height, d.sex);
-    const reduced = dw.kg !== null && dw.kg < dw.actual;
-    if (w > 0) {
-        out.push(`- Weight: ${w} kg${d.weightEstimated ? ' (estimated)' : ''}`);
-        if (dw.problem) out.push(`- Dosing weight: not calculated (${dw.problem === 'number' ? 'the height entered is not a valid number' : dw.problem === 'sex' ? 'a height was entered but no sex was chosen' : `the ideal body weight formula does not cover a height of ${parseAmount(d.height).value} cm`}). Doses were not checked against a maximum`);
-        else if (dw.ideal) out.push(`- Dosing weight: ${dw.kg} kg (the lower of actual ${dw.actual} kg and ideal ${dw.ideal} kg; ideal is for height ${parseAmount(d.height).value} cm, ${d.sex === 'F' ? 'female' : 'male'})`);
-        else out.push(`- Dosing weight: ${dw.kg} kg (actual weight; no height entered)`);
-    }
-    const check = doseCheck(dw.kg ?? '', entries);
+    if (w > 0) out.push(`- Weight: ${w} kg${d.weightEstimated ? ' (estimated)' : ''}`);
     if (blockMl.value === 0) out.push('- Block local anaesthetic: none given (0 ml)');
-    for (const l of check.lines) {
-        out.push(`- ${l.label}: ${l.ml} ml (${l.mg} mg${l.mgPerKg !== null ? `, ${l.mgPerKg} mg/kg${reduced ? ' of dosing weight' : ''}` : ''})`);
-    }
-    if (check.totalPercent !== null && check.lines.length) out.push(`- This block and skin only: ${check.totalPercent}% of the calculated maximum for ${reduced ? 'the dosing weight' : 'this weight'}${check.over ? ' (OVER THE MAXIMUM)' : check.atLimit ? ' (at the maximum)' : ''}. Other local anaesthetic in the last 4 hours is not included`);
-    if (protocol.doseTable && w > 0) {
-        const band = protocol.doseTable.bands.find((b) => b.test(w));
-        out.push(`- Trust dose table (${protocol.reference}): ${band ? `${band.label}: ${band.text}` : 'weight not covered by the table'}`);
+    for (const [key, ml] of [[d.drug, d.ml], [d.skinDrug, d.skinMl]]) {
+        const amount = parseAmount(ml);
+        if (DRUGS[key] && amount.value > 0) out.push(`- ${DRUGS[key].label}: ${amount.value} ml`);
     }
     if (!(w > 0)) missing.push(`${section.title}: weight${weight.blank ? '' : ' ' + NOT_A_NUMBER}`);
-    if (dw.problem === 'number') missing.push(`${section.title}: height ${NOT_A_NUMBER}`);
     if (blockMl.blank) missing.push(`${section.title}: block drug and volume given`);
     if (blockMl.invalid) missing.push(`${section.title}: block volume ${NOT_A_NUMBER}`);
     if (parseAmount(d.skinMl).invalid) missing.push(`${section.title}: skin volume ${NOT_A_NUMBER}`);

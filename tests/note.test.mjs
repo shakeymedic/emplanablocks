@@ -12,7 +12,7 @@ const uhb = locssipFor('uhb', 'fib');
 const blank = () => ({ when: '2026-10-27T14:00', answers: {}, lists: {}, dose: { drug: 'levo025', skinDrug: 'lido1' }, procedure: {}, after: { obs: {} } });
 const render = (s, proto = generic) => note.renderNote(fib, proto, s);
 
-test('B01: an invalid volume is listed as a gap and no total is written', () => {
+test('B01: an invalid volume is listed as a gap', () => {
     const s = blank();
     Object.assign(s.dose, { weight: '45', ml: '3..0', skinMl: '5' });
     const { text, missing } = render(s);
@@ -20,12 +20,12 @@ test('B01: an invalid volume is listed as a gap and no total is written', () => 
     assert.ok(missing.includes('Dose: block volume (the entry is not a valid number)'));
 });
 
-test('B02: the note says when the total is over, or exactly at, the maximum', () => {
+test('B02: the note records the volumes given and works out no mg, mg/kg or share of the maximum', () => {
     const s = blank();
-    Object.assign(s.dose, { drug: 'bupi05', weight: '75', ml: '30.1' });
-    assert.match(render(s).text, /30\.1 ml \(150\.5 mg.*\n- This block and skin only: 100\.3% .*OVER THE MAXIMUM/);
-    s.dose.ml = '30';
-    assert.match(render(s).text, /100% of the calculated maximum for this weight \(at the maximum\)/);
+    Object.assign(s.dose, { drug: 'bupi05', weight: '75', ml: '30.1', skinMl: '5' });
+    const { text } = render(s);
+    assert.match(text, /- Weight: 75 kg\n- Bupivacaine 0\.5%: 30\.1 ml\n- Lidocaine 1% \(plain\): 5 ml/);
+    assert.ok(!/\d mg\b|mg\/kg|%\s*of|MAXIMUM|Dosing weight/i.test(text.split('\n').filter((l) => /Weight|ml\b/.test(l)).join('\n')));
 });
 
 test('B03: changing side clears the confirmations tied to it, and nothing else', () => {

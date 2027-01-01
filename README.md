@@ -4,7 +4,7 @@ Educational aid for emergency department nerve blocks, live at https://emplanabl
 
 - **Do the block:** step through the Trust's LocSSIP (or a clearly labelled generic checklist), check local anaesthetic doses and build a plain-text note to copy into the record.
 - **Learn:** technique, probe placement and a simulated ultrasound view for each block.
-- **Safety:** maximum dose calculator and LAST management with lipid emulsion doses.
+- **Safety:** maximum doses per kg (the app does not calculate doses for a patient) and LAST management with lipid emulsion doses per kg.
 
 Static vanilla JavaScript PWA, no build step and no framework. Nothing the user enters is stored or sent. Only the theme, the chosen Trust and (if the user ticks it) their own name and designation are kept in local storage.
 
